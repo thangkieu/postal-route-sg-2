@@ -10,9 +10,12 @@ import {
   UnmatchedPostalCode,
 } from './types';
 import { buildFallbackLegs, haversineDistanceMeters, solveTspOrder } from './lib/geo';
+import { geocodeDirect, optimizeRouteDirect } from './lib/directApi';
 import { PostalInputControl } from './components/PostalInputControl';
 import { ClusterTray } from './components/ClusterTray';
 import { RouteMap } from './components/RouteMap';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const SAVED_CLUSTERS_KEY = 'postalroute_sg_saved_clusters_v2';
 
@@ -89,62 +92,46 @@ export default function App() {
       const returnsToStart = trip === 'round_trip';
 
       try {
-        const resp = await fetch('/api/optimize-route', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            points: items.map((i) => ({ lat: i.lat, lng: i.lng })),
-            travelMode: mode,
-            tripType: trip,
-            optimize: true,
-          }),
+        const data = await optimizeRouteDirect({
+          points: items.map((i) => ({ lat: i.lat, lng: i.lng })),
+          travelMode: mode,
+          tripType: trip,
+          optimize: true,
         });
 
         if (reqId !== routeReqIdRef.current) return;
 
-        if (resp.ok) {
-          const data = (await resp.json()) as {
-            available?: boolean;
-            source?: 'osrm_trip' | 'osrm_route';
-            orderIndices?: number[];
-            distanceMeters?: number;
-            durationMillis?: number;
-            pathCoords?: [number, number][];
-            legs?: Array<{ distanceMeters: number; durationMillis: number }>;
-          };
+        if (data.available && Array.isArray(data.pathCoords)) {
+          const finalItems =
+            Array.isArray(data.orderIndices) &&
+            data.orderIndices.length === items.length
+              ? data.orderIndices.map((idx) => items[idx])
+              : items;
 
-          if (data.available && Array.isArray(data.pathCoords)) {
-            const finalItems =
-              Array.isArray(data.orderIndices) &&
-              data.orderIndices.length === items.length
-                ? data.orderIndices.map((idx) => items[idx])
-                : items;
+          const legs: RouteLegSummary[] = (data.legs ?? []).map((leg, i) => ({
+            fromId: finalItems[i]?.id ?? '',
+            toId:
+              returnsToStart && i === finalItems.length - 1
+                ? finalItems[0].id
+                : finalItems[i + 1]?.id ?? '',
+            distanceMeters: leg.distanceMeters,
+            durationMillis: leg.durationMillis,
+          }));
 
-            const legs: RouteLegSummary[] = (data.legs ?? []).map((leg, i) => ({
-              fromId: finalItems[i]?.id ?? '',
-              toId:
-                returnsToStart && i === finalItems.length - 1
-                  ? finalItems[0].id
-                  : finalItems[i + 1]?.id ?? '',
-              distanceMeters: leg.distanceMeters,
-              durationMillis: leg.durationMillis,
-            }));
-
-            setOrderedClusterIds(finalItems.map((i) => i.id));
-            setRoute({
-              orderedStopIds: finalItems.map((i) => i.id),
-              returnsToStart,
-              totalDistanceMeters: data.distanceMeters ?? 0,
-              totalDurationMillis: data.durationMillis ?? 0,
-              baselineDistanceMeters: null,
-              pathCoords: data.pathCoords,
-              legs,
-              source: data.source ?? 'osrm_route',
-              travelMode: mode,
-              tripType: trip,
-            });
-            return;
-          }
+          setOrderedClusterIds(finalItems.map((i) => i.id));
+          setRoute({
+            orderedStopIds: finalItems.map((i) => i.id),
+            returnsToStart,
+            totalDistanceMeters: data.distanceMeters ?? 0,
+            totalDurationMillis: data.durationMillis ?? 0,
+            baselineDistanceMeters: null,
+            pathCoords: data.pathCoords,
+            legs,
+            source: data.source ?? 'osrm_route',
+            travelMode: mode,
+            tripType: trip,
+          });
+          return;
         }
 
         // Geodesic fallback if OSRM is temporarily unreachable
@@ -198,34 +185,12 @@ export default function App() {
 
     setGeocoding(true);
     try {
-      const resp = await fetch('/api/geocode', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ queries: cleaned }),
-      });
-
-      if (!resp.ok) {
-        showNotice('Could not look up locations');
-        return false;
-      }
-
-      const data = (await resp.json()) as {
-        results?: Array<{
-          query?: string;
-          postalCode: string;
-          found: boolean;
-          lat?: number;
-          lng?: number;
-          formattedAddress?: string;
-          source?: 'onemap' | 'nominatim';
-          error?: string;
-        }>;
-      };
+      const results = await geocodeDirect(cleaned);
 
       const found: PostalStop[] = [];
       const missing: UnmatchedPostalCode[] = [];
 
-      for (const item of data.results ?? []) {
+      for (const item of results) {
         const displayKey = item.postalCode || item.query || '';
         if (item.found && item.lat != null && item.lng != null) {
           const stopId = item.postalCode
@@ -437,7 +402,7 @@ export default function App() {
       />
 
       {stops.length > 0 && clusterItems.length === 0 && (
-        <div className="pointer-events-none pr-pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-[450] px-4 py-2 rounded-2xl bg-white/88 backdrop-blur-xl ring-1 ring-slate-900/8 shadow-[0_12px_30px_-8px_rgba(15,23,42,0.18)] text-xs font-medium text-slate-700 whitespace-nowrap max-w-[calc(100vw-28px)] truncate">
+        <div className="pointer-events-none pr-pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-[450] px-4 py-2.5 rounded-2xl bg-white/88 backdrop-blur-xl ring-1 ring-slate-900/8 shadow-[0_12px_30px_-8px_rgba(15,23,42,0.18)] text-sm font-medium text-slate-700 whitespace-nowrap max-w-[calc(100vw-28px)] truncate">
           Tap any pin, MRT, or bus stop to build a cluster
         </div>
       )}
@@ -460,8 +425,17 @@ export default function App() {
         }
       />
 
+      <div
+        className={`absolute left-3.5 z-[460] flex flex-col items-start gap-2 transition-all ${
+          clusterItems.length > 0 ? 'bottom-[88px] sm:bottom-3.5' : 'bottom-4'
+        }`}
+      >
+        <OfflineIndicator />
+        <PWAInstallButton />
+      </div>
+
       {notice && (
-        <div className="pointer-events-none pr-pop-in fixed top-16 left-1/2 -translate-x-1/2 z-[1000] px-4 py-2 rounded-xl bg-slate-900/92 backdrop-blur-md text-white text-xs font-medium shadow-lg whitespace-nowrap">
+        <div className="pointer-events-none pr-pop-in fixed top-16 left-1/2 -translate-x-1/2 z-[1000] px-4 py-2.5 rounded-xl bg-slate-900/92 backdrop-blur-md text-white text-sm font-medium shadow-lg whitespace-nowrap">
           {notice}
         </div>
       )}

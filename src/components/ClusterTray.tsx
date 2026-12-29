@@ -105,36 +105,36 @@ export function ClusterTray({
   };
 
   return (
-    <div className="pr-pop-in absolute bottom-3.5 left-1/2 -translate-x-1/2 z-[500] w-[calc(100vw-28px)] max-w-[452px]">
-      <div className="bg-white/90 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.28)] overflow-hidden text-xs">
+    <div className="pr-pop-in absolute bottom-3.5 left-1/2 -translate-x-1/2 z-[500] w-[calc(100vw-28px)] max-w-[480px]">
+      <div className="bg-white/90 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_20px_48px_-12px_rgba(15,23,42,0.28)] overflow-hidden text-sm">
         {/* Compact Summary Bar */}
-        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-3 px-4 py-3">
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
             className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
           >
-            <span className="inline-flex items-center justify-center h-7 min-w-7 px-2 rounded-xl bg-gradient-to-br from-[#e76f51] to-[#cf5639] text-white font-mono text-xs font-bold tabular-nums shadow-sm shrink-0">
+            <span className="inline-flex items-center justify-center h-8 min-w-8 px-2.5 rounded-xl bg-gradient-to-br from-[#e76f51] to-[#cf5639] text-white font-mono text-sm font-bold tabular-nums shadow-sm shrink-0">
               {items.length}
             </span>
 
             <div className="min-w-0">
               {optimizing ? (
-                <span className="inline-flex items-center gap-1.5 text-[#c24c30] font-medium">
+                <span className="inline-flex items-center gap-1.5 text-sm text-[#c24c30] font-medium">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   Calculating path...
                 </span>
               ) : route ? (
                 <div className="flex items-baseline gap-2">
-                  <span className="font-mono text-sm font-semibold text-slate-900 tabular-nums">
+                  <span className="font-mono text-base font-semibold text-slate-900 tabular-nums">
                     {formatDistanceKm(route.totalDistanceMeters)}
                   </span>
-                  <span className="font-mono text-xs text-slate-500 tabular-nums">
+                  <span className="font-mono text-sm text-slate-500 tabular-nums">
                     {formatDuration(route.totalDurationMillis)}
                   </span>
                 </div>
               ) : (
-                <span className="text-xs font-medium text-slate-700 truncate block">
+                <span className="text-sm font-medium text-slate-700 truncate block">
                   Select 1 more stop for path
                 </span>
               )}
@@ -148,7 +148,7 @@ export function ClusterTray({
                 setSaving((prev) => !prev);
                 setExpanded(false);
               }}
-              className={`inline-flex items-center gap-1.5 h-8 px-3 text-[11px] font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+              className={`inline-flex items-center gap-1.5 h-8.5 px-3 text-[13px] font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
                 saving
                   ? 'bg-gradient-to-b from-[#e76f51] to-[#cf5639] text-white shadow-sm'
                   : 'bg-slate-900/[0.06] text-slate-800 hover:bg-slate-900/[0.11]'
@@ -187,11 +187,11 @@ export function ClusterTray({
               onChange={(e) => setSaveName(e.target.value)}
               placeholder="Name this cluster (e.g. Marina Run)"
               autoFocus
-              className="flex-1 min-w-0 px-3 py-1.5 text-xs bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all"
+              className="flex-1 min-w-0 px-3 py-2 text-sm bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all"
             />
             <button
               type="submit"
-              className="px-3.5 py-1.5 text-xs font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] hover:from-[#ec7f63] hover:to-[#cf5639] rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap"
+              className="px-4 py-2 text-sm font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] hover:from-[#ec7f63] hover:to-[#cf5639] rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap"
             >
               Save
             </button>
@@ -208,7 +208,7 @@ export function ClusterTray({
                     key={opt.key}
                     type="button"
                     onClick={() => onChangeTravelMode(opt.key)}
-                    className={`px-2 py-1 text-[10px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
                       travelMode === opt.key
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
@@ -234,7 +234,7 @@ export function ClusterTray({
                     key={opt.key}
                     type="button"
                     onClick={() => onChangeTripType(opt.key)}
-                    className={`px-2 py-1 text-[10px] font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-all cursor-pointer whitespace-nowrap ${
                       tripType === opt.key
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
@@ -258,11 +258,7 @@ export function ClusterTray({
                     <button
                       type="button"
                       onClick={() => onFocusItem(item)}
-                      className={`w-6 h-6 rounded-full font-mono text-[10px] font-bold flex items-center justify-center shrink-0 cursor-pointer shadow-sm ${
-                        isStart
-                          ? 'bg-gradient-to-br from-[#e76f51] to-[#cf5639] text-white'
-                          : 'bg-[#264653] text-white'
-                      }`}
+                      className="w-7 h-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer shadow-sm bg-gradient-to-br from-[#e76f51] to-[#cf5639] text-white"
                     >
                       {idx + 1}
                     </button>
@@ -273,22 +269,22 @@ export function ClusterTray({
                       className="flex-1 min-w-0 text-left cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900 truncate">
+                        <span className="text-sm font-semibold text-slate-900 truncate">
                           {item.label}
                         </span>
                         {leg ? (
-                          <span className="font-mono text-[10px] text-slate-500 tabular-nums shrink-0">
+                          <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
                             {formatDistanceKm(leg.distanceMeters)} ·{' '}
                             {formatDuration(leg.durationMillis)}
                           </span>
                         ) : (
-                          <span className="text-[10px] text-slate-400 shrink-0">
+                          <span className="text-xs text-slate-400 shrink-0">
                             {kindTag(item.kind)}
                           </span>
                         )}
                       </div>
                       {item.subtitle && (
-                        <p className="text-[11px] text-slate-500 truncate">
+                        <p className="text-xs text-slate-500 truncate">
                           {kindTag(item.kind)} · {item.subtitle}
                         </p>
                       )}
@@ -321,7 +317,7 @@ export function ClusterTray({
               })}
             </ol>
 
-            <div className="px-3.5 py-2.5 bg-slate-50/70 border-t border-slate-900/5 flex items-center justify-between gap-2 text-[11px]">
+            <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-900/5 flex items-center justify-between gap-2 text-[13px]">
               {osmUrl ? (
                 <a
                   href={osmUrl}

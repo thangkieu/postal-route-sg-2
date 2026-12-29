@@ -176,7 +176,7 @@ export function PostalInputControl({
               setSavedOpen(false);
               setPanelOpen(true);
             }}
-            className="flex items-center gap-2.5 h-full pl-3 pr-3.5 text-[13px] font-medium text-slate-700 hover:text-slate-950 rounded-xl hover:bg-slate-900/[0.04] transition-colors cursor-pointer whitespace-nowrap"
+            className="flex items-center gap-2.5 h-full pl-3.5 pr-4 text-sm font-medium text-slate-700 hover:text-slate-950 rounded-xl hover:bg-slate-900/[0.04] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Search className="w-4 h-4 text-[#e76f51] shrink-0" />
             <span>Postal codes or address</span>
@@ -188,17 +188,17 @@ export function PostalInputControl({
             type="button"
             onClick={() => setSavedOpen((prev) => !prev)}
             aria-expanded={savedOpen}
-            className={`inline-flex items-center gap-1.5 h-full px-3 text-xs font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 h-full px-3 text-sm font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
               savedOpen
                 ? 'bg-slate-900 text-white shadow-sm'
                 : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.04]'
             }`}
             title="Saved lists"
           >
-            <Bookmark className="w-3.5 h-3.5" />
+            <Bookmark className="w-4 h-4" />
             <span className="hidden sm:inline">Saved</span>
             {savedClusters.length > 0 && (
-              <span className="font-mono text-[10px] opacity-75 tabular-nums">
+              <span className="font-mono text-xs opacity-75 tabular-nums">
                 {savedClusters.length}
               </span>
             )}
@@ -208,7 +208,7 @@ export function PostalInputControl({
 
       {/* Plotted State: Sleek Frosted Glass Dock (no bland bullet box) */}
       {!panelOpen && hasPlotted && (
-        <div className="pr-pop-in w-[288px] sm:w-[324px] max-w-[calc(100vw-116px)] bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.2)] overflow-hidden">
+        <div className="pr-pop-in w-[308px] sm:w-[348px] max-w-[calc(100vw-116px)] bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.2)] overflow-hidden">
           {/* Top Compact Header Row */}
           <div className="flex items-center justify-between gap-2 pl-3.5 pr-2 pt-2.5 pb-1.5">
             <button
@@ -219,14 +219,14 @@ export function PostalInputControl({
               }}
               className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
             >
-              <span className="flex items-center justify-center w-6 h-6 rounded-lg bg-gradient-to-br from-[#e76f51] to-[#cf5639] text-white shadow-sm shrink-0">
+              <span className="flex items-center justify-center w-6.5 h-6.5 rounded-lg bg-gradient-to-br from-[#e76f51] to-[#cf5639] text-white shadow-sm shrink-0">
                 <MapPin className="w-3.5 h-3.5" />
               </span>
-              <span className="text-[13px] font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+              <span className="text-[15px] font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                 {stops.length} {stops.length === 1 ? 'pin' : 'pins'}
               </span>
               <ChevronDown
-                className={`w-3.5 h-3.5 text-slate-400 group-hover:text-slate-700 transition-transform ${
+                className={`w-4 h-4 text-slate-400 group-hover:text-slate-700 transition-transform ${
                   listExpanded ? 'rotate-180' : ''
                 }`}
               />
@@ -242,7 +242,7 @@ export function PostalInputControl({
                 }}
                 title="Edit postal codes"
                 aria-label="Edit postal codes"
-                className="inline-flex items-center gap-1 h-7 px-2 text-[11px] font-medium text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 h-7.5 px-2.5 text-[13px] font-medium text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer"
               >
                 <Pencil className="w-3 h-3" />
                 <span className="hidden sm:inline">Edit</span>
@@ -288,14 +288,14 @@ export function PostalInputControl({
                     key={stop.id}
                     type="button"
                     onClick={() => onFocusStop(stop)}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[13px] transition-all cursor-pointer whitespace-nowrap shrink-0 ${
                       inCluster
                         ? 'bg-[#e76f51]/12 text-[#b8462a] ring-1 ring-[#e76f51]/30 font-semibold'
                         : 'bg-slate-900/[0.045] text-slate-700 hover:bg-slate-900/[0.09] font-medium'
-                    } ${isNumeric ? 'font-mono tabular-nums' : 'max-w-[110px] truncate'}`}
+                    } ${isNumeric ? 'font-mono tabular-nums' : 'max-w-[120px] truncate'}`}
                     title={`Focus ${label}`}
                   >
-                    {inCluster && <Check className="w-2.5 h-2.5 text-[#c24c30] shrink-0" />}
+                    {inCluster && <Check className="w-3 h-3 text-[#c24c30] shrink-0" />}
                     <span className="truncate">{label}</span>
                   </button>
                 );
@@ -305,7 +305,7 @@ export function PostalInputControl({
                 <button
                   type="button"
                   onClick={() => setListExpanded(true)}
-                  className="px-2 py-1 rounded-lg text-[11px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
+                  className="px-2 py-1 rounded-lg text-[13px] font-medium text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.05] transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums"
                 >
                   +{remainingCount}
                 </button>
@@ -314,7 +314,7 @@ export function PostalInputControl({
           )}
 
           {unmatched.length > 0 && !listExpanded && (
-            <div className="px-3.5 pb-2.5 -mt-1 flex items-center gap-1 text-[11px] text-red-600">
+            <div className="px-3.5 pb-2.5 -mt-1 flex items-center gap-1 text-xs text-red-600">
               <AlertCircle className="w-3 h-3 shrink-0" />
               <span>{unmatched.length} not found</span>
             </div>
@@ -338,13 +338,13 @@ export function PostalInputControl({
                       className="flex-1 min-w-0 text-left cursor-pointer"
                     >
                       <div
-                        className={`text-xs font-semibold text-slate-900 truncate ${
+                        className={`text-sm font-semibold text-slate-900 truncate ${
                           isNumeric ? 'font-mono tabular-nums' : ''
                         }`}
                       >
                         {label}
                       </div>
-                      <p className="text-[11px] text-slate-500 truncate">
+                      <p className="text-xs text-slate-500 truncate">
                         {stop.formattedAddress}
                       </p>
                     </button>
@@ -352,7 +352,7 @@ export function PostalInputControl({
                     <button
                       type="button"
                       onClick={() => onToggleStopInCluster(stop)}
-                      className={`h-6 px-2 rounded-md text-[10px] font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
+                      className={`h-7 px-2.5 rounded-md text-xs font-semibold transition-colors cursor-pointer shrink-0 whitespace-nowrap ${
                         inCluster
                           ? 'bg-[#e76f51] text-white hover:bg-[#cf5639]'
                           : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
@@ -370,17 +370,17 @@ export function PostalInputControl({
 
       {/* Spotlight-Style Expanded Input Panel */}
       {panelOpen && (
-        <div className="pr-pop-in w-[320px] sm:w-[348px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] overflow-hidden">
+        <div className="pr-pop-in w-[336px] sm:w-[372px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
-            <span className="text-[13px] font-semibold text-slate-900 tracking-tight">
+            <span className="text-[15px] font-semibold text-slate-900 tracking-tight">
               Add Locations
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={handleLoadSample}
-                className="text-[11px] font-semibold text-[#c24c30] hover:text-[#9f3b22] transition-colors cursor-pointer"
+                className="text-[13px] font-semibold text-[#c24c30] hover:text-[#9f3b22] transition-colors cursor-pointer"
               >
                 Sample
               </button>
@@ -407,7 +407,7 @@ export function PostalInputControl({
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={handleDraftKeyDown}
                   placeholder="Postal code or address..."
-                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -435,7 +435,7 @@ export function PostalInputControl({
                   key={idx}
                   className="group flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-slate-900/[0.035] transition-colors"
                 >
-                  <span className="w-5 text-center font-mono text-[10px] text-slate-400 tabular-nums shrink-0">
+                  <span className="w-5 text-center font-mono text-xs text-slate-400 tabular-nums shrink-0">
                     {idx + 1}
                   </span>
                   <input
@@ -448,7 +448,7 @@ export function PostalInputControl({
                         draftInputRef.current?.focus();
                       }
                     }}
-                    className={`flex-1 min-w-0 bg-transparent py-1 text-xs text-slate-900 focus:outline-none ${
+                    className={`flex-1 min-w-0 bg-transparent py-1 text-sm text-slate-900 focus:outline-none ${
                       /^\d{6}$/.test(val.trim()) ? 'font-mono font-medium tabular-nums' : ''
                     }`}
                   />
@@ -466,15 +466,15 @@ export function PostalInputControl({
           )}
 
           {unmatched.length > 0 && (
-            <div className="mx-3.5 mb-2.5 px-2.5 py-2 rounded-xl bg-red-50 text-[11px] text-red-700 flex items-start gap-1.5">
+            <div className="mx-3.5 mb-2.5 px-3 py-2 rounded-xl bg-red-50 text-xs text-red-700 flex items-start gap-1.5">
               <AlertCircle className="w-3.5 h-3.5 mt-0.5 shrink-0" />
               <span>Not found: {unmatched.map((u) => u.postalCode).join(', ')}</span>
             </div>
           )}
 
           {/* Footer CTA */}
-          <div className="px-3.5 py-3 bg-slate-50/80 border-t border-slate-900/6 flex items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-500 tabular-nums">
+          <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-900/6 flex items-center justify-between gap-2">
+            <span className="text-xs text-slate-500 tabular-nums">
               {totalDraftCount} {totalDraftCount === 1 ? 'location' : 'locations'}
             </span>
             <div className="flex items-center gap-1.5">
@@ -482,7 +482,7 @@ export function PostalInputControl({
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-900/[0.05] rounded-xl transition-colors cursor-pointer"
+                  className="px-3 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-900/[0.05] rounded-xl transition-colors cursor-pointer"
                 >
                   Clear
                 </button>
@@ -491,7 +491,7 @@ export function PostalInputControl({
                 type="button"
                 onClick={() => void handleSubmitPlot()}
                 disabled={geocoding || totalDraftCount === 0}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-xs font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] rounded-xl shadow-[0_4px_12px_-2px_rgba(231,111,81,0.45)] hover:from-[#ec7f63] hover:to-[#cf5639] disabled:opacity-45 disabled:shadow-none transition-all cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] rounded-xl shadow-[0_4px_12px_-2px_rgba(231,111,81,0.45)] hover:from-[#ec7f63] hover:to-[#cf5639] disabled:opacity-45 disabled:shadow-none transition-all cursor-pointer whitespace-nowrap"
               >
                 {geocoding ? (
                   <>
@@ -509,7 +509,7 @@ export function PostalInputControl({
 
       {/* Sleek Saved Lists Frosted Popover */}
       {savedOpen && !panelOpen && (
-        <div className="pr-pop-in w-[304px] sm:w-[324px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.26)] overflow-hidden text-xs">
+        <div className="pr-pop-in w-[320px] sm:w-[348px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.26)] overflow-hidden text-sm">
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-900/6">
             <span className="font-semibold text-slate-900 tracking-tight">Saved Lists</span>
             <button
@@ -518,12 +518,12 @@ export function PostalInputControl({
               className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-900/[0.05] rounded-lg cursor-pointer"
               aria-label="Close saved lists"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" />
             </button>
           </div>
 
           {savedClusters.length === 0 ? (
-            <p className="px-5 py-7 text-center text-[11px] text-slate-500 leading-relaxed">
+            <p className="px-5 py-7 text-center text-[13px] text-slate-500 leading-relaxed">
               Select pins, MRT stations, or bus stops on the map and tap Save to access them anytime.
             </p>
           ) : (
@@ -537,7 +537,7 @@ export function PostalInputControl({
                     <p className="font-medium text-slate-900 truncate">
                       {cluster.name}
                     </p>
-                    <p className="text-[11px] text-slate-500 tabular-nums">
+                    <p className="text-xs text-slate-500 tabular-nums">
                       {cluster.items.length} item{cluster.items.length === 1 ? '' : 's'}
                     </p>
                   </div>
@@ -548,7 +548,7 @@ export function PostalInputControl({
                         onLoadSavedCluster(cluster);
                         setSavedOpen(false);
                       }}
-                      className="inline-flex items-center gap-0.5 px-2.5 py-1 text-[11px] font-semibold text-[#b8462a] bg-[#e76f51]/12 hover:bg-[#e76f51]/22 rounded-lg transition-colors cursor-pointer"
+                      className="inline-flex items-center gap-0.5 px-2.5 py-1 text-[13px] font-semibold text-[#b8462a] bg-[#e76f51]/12 hover:bg-[#e76f51]/22 rounded-lg transition-colors cursor-pointer"
                     >
                       Open
                       <ArrowUpRight className="w-3 h-3" />

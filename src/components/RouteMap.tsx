@@ -11,6 +11,10 @@ import {
   TransitItem,
 } from '../types';
 import { formatDistanceKm, formatDuration } from '../lib/geo';
+import {
+  fetchNearbyTransitDirect,
+  fetchShelteredWalkwaysDirect,
+} from '../lib/directApi';
 
 const SINGAPORE_CENTER: [number, number] = [1.3521, 103.8198];
 const SINGAPORE_BOUNDS: [[number, number], [number, number]] = [
@@ -273,27 +277,17 @@ export function RouteMap({
     setShelteredLoading(true);
 
     try {
-      const resp = await fetch('/api/sheltered-walkways', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          south: bounds.getSouth(),
-          west: bounds.getWest(),
-          north: bounds.getNorth(),
-          east: bounds.getEast(),
-        }),
+      const data = await fetchShelteredWalkwaysDirect({
+        south: bounds.getSouth(),
+        west: bounds.getWest(),
+        north: bounds.getNorth(),
+        east: bounds.getEast(),
       });
       if (reqId !== shelteredReqIdRef.current) return;
-      if (!resp.ok) {
-        setShelteredError('Sheltered walkways unavailable right now.');
+      if (data.error) {
+        setShelteredError(data.error);
         return;
       }
-
-      const data = (await resp.json()) as {
-        tooWide?: boolean;
-        segments?: ShelteredSegment[];
-      };
-      if (reqId !== shelteredReqIdRef.current) return;
 
       if (data.tooWide) {
         shelteredLayerRef.current?.clearLayers();
@@ -422,30 +416,20 @@ export function RouteMap({
 
     void (async () => {
       try {
-        const resp = await fetch('/api/nearby-transit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            points: queryPointsRef.current,
-            radiusMeters: transitRadius,
-          }),
+        const data = await fetchNearbyTransitDirect({
+          points: queryPointsRef.current,
+          radiusMeters: transitRadius,
         });
         if (reqId !== transitReqIdRef.current) return;
-        if (!resp.ok) {
-          setTransitError('Nearby transit unavailable.');
+        if (data.error) {
+          setTransitError(data.error);
           setTransitStations([]);
           setTransitBusStops([]);
           return;
         }
-        const data = (await resp.json()) as {
-          stations?: TransitItem[];
-          busStops?: TransitItem[];
-          ltaEnabled?: boolean;
-        };
-        if (reqId !== transitReqIdRef.current) return;
         setTransitStations(data.stations ?? []);
         setTransitBusStops(data.busStops ?? []);
-        setLtaEnabled(Boolean(data.ltaEnabled));
+        setLtaEnabled(false);
       } catch {
         if (reqId !== transitReqIdRef.current) return;
         setTransitError('Failed to load transit.');
@@ -559,18 +543,15 @@ export function RouteMap({
 
       let icon: L.DivIcon;
       if (isSelected) {
-        const fill = isEnd ? '#264653' : '#e76f51';
-        const gloss = isEnd ? '#3a6575' : '#f1947b';
-        const halo = isEnd ? 'rgba(38,70,83,0.28)' : 'rgba(231,111,81,0.36)';
         const fontSize = orderIdx + 1 >= 100 ? '10' : orderIdx + 1 >= 10 ? '11.5' : '13';
         icon = L.divIcon({
           className: 'pr-div-icon',
           html: `<div class="pr-pin-wrap pr-pin-selected" style="width:36px;height:46px;">
             <svg width="36" height="46" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <ellipse cx="18" cy="43" rx="9" ry="3" fill="${halo}"/>
+              <ellipse cx="18" cy="43" rx="9" ry="3" fill="rgba(231,111,81,0.36)"/>
               <ellipse cx="18" cy="43" rx="4.5" ry="1.6" fill="rgba(15,23,42,0.36)"/>
-              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="${fill}" stroke="#ffffff" stroke-width="2.5"/>
-              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="${gloss}" fill-opacity="0.55"/>
+              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="#e76f51" stroke="#ffffff" stroke-width="2.5"/>
+              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="#f1947b" fill-opacity="0.55"/>
               <text x="18" y="18" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700">${orderIdx + 1}</text>
             </svg>
           </div>`,
@@ -597,16 +578,16 @@ export function RouteMap({
 
       const incoming = incomingLegById[clusterItem.id];
       const legHtml = incoming
-        ? `<div style="margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
+        ? `<div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
         : '';
 
       const actionBtn = isSelected
-        ? `<button type="button" data-toggle-cluster="1" style="padding:5px 10px;border-radius:5px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
-        : `<button type="button" data-toggle-cluster="1" style="padding:5px 10px;border-radius:5px;border:none;background:#e76f51;color:#ffffff;font-size:11px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
+        ? `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
+        : `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:none;background:#e76f51;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
 
       const startBtn =
         isSelected && !isStart
-          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:11px;font-weight:500;cursor:pointer;">Set as start</button>`
+          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:13px;font-weight:500;cursor:pointer;">Set as start</button>`
           : '';
 
       const marker = L.marker([clusterItem.lat, clusterItem.lng], {
@@ -616,12 +597,12 @@ export function RouteMap({
       }).addTo(layer);
 
       marker.bindPopup(
-        `<div style="min-width:195px;max-width:255px;">` +
-          `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:3px;">` +
-          `<span style="font-family:${isPostalSix ? "'JetBrains Mono',monospace" : 'inherit'};font-size:13px;font-weight:600;color:#0f172a;">${escapeHtml(clusterItem.label)}</span>` +
-          `${isSelected ? `<span style="font-size:10px;color:#c24c30;font-weight:600;">#${orderIdx + 1}${isStart ? ' · Start' : ''}</span>` : ''}` +
+        `<div style="min-width:220px;max-width:280px;">` +
+          `<div style="display:flex;align-items:center;gap:8px;padding-right:22px;margin-bottom:4px;">` +
+          `<span style="font-family:${isPostalSix ? "'JetBrains Mono',monospace" : 'inherit'};font-size:15px;font-weight:600;color:#0f172a;">${escapeHtml(clusterItem.label)}</span>` +
+          `${isSelected ? `<span style="font-size:11.5px;color:#c24c30;background:rgba(231,111,81,0.12);padding:1px 7px;border-radius:9999px;font-weight:600;white-space:nowrap;">#${orderIdx + 1}${isStart ? ' · Start' : isEnd ? ' · End' : ''}</span>` : ''}` +
           `</div>` +
-          `<p style="font-size:11px;line-height:1.4;color:#475569;margin:0;">${escapeHtml(formattedAddress)}</p>` +
+          `<p style="font-size:13px;line-height:1.4;color:#475569;margin:0;">${escapeHtml(formattedAddress)}</p>` +
           legHtml +
           `<div style="margin-top:8px;padding-top:7px;border-top:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
           actionBtn +
@@ -717,23 +698,23 @@ export function RouteMap({
           : '';
 
       const roadLine = bus.road
-        ? `<div style="font-size:11px;color:#475569;margin-top:2px;">${escapeHtml(bus.road)}</div>`
+        ? `<div style="font-size:13px;color:#475569;margin-top:2px;">${escapeHtml(bus.road)}</div>`
         : '';
       const shelterLine = bus.sheltered
-        ? `<div style="font-size:10px;font-weight:500;color:#b45309;margin-top:3px;">Sheltered</div>`
+        ? `<div style="font-size:11.5px;font-weight:500;color:#b45309;margin-top:3px;">Sheltered</div>`
         : '';
       const codeBadge = bus.ref
-        ? `<span style="font-family:'JetBrains Mono',monospace;font-size:10px;color:#0369a1;background:#e0f2fe;padding:1px 5px;border-radius:3px;flex-shrink:0;">${escapeHtml(bus.ref)}</span>`
+        ? `<span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#0369a1;background:#e0f2fe;padding:1px 6px;border-radius:4px;flex-shrink:0;">${escapeHtml(bus.ref)}</span>`
         : '';
 
       const incoming = incomingLegById[bus.clusterId];
       const legHtml = incoming
-        ? `<div style="margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
+        ? `<div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
         : '';
 
       const arrivalsSlotHtml =
         ltaEnabled && bus.ref && /^\d{5}$/.test(bus.ref)
-          ? `<div data-lta-arrivals="${escapeHtml(bus.ref)}" style="margin-top:6px;padding-top:5px;border-top:1px solid #f1f5f9;font-size:10px;color:#64748b;">Loading live arrivals...</div>`
+          ? `<div data-lta-arrivals="${escapeHtml(bus.ref)}" style="margin-top:6px;padding-top:5px;border-top:1px solid #f1f5f9;font-size:12px;color:#64748b;">Loading live arrivals...</div>`
           : '';
 
       const clusterItem: ClusterItem = {
@@ -747,12 +728,12 @@ export function RouteMap({
       };
 
       const actionBtn = isSelected
-        ? `<button type="button" data-toggle-cluster="1" style="padding:5px 10px;border-radius:5px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
-        : `<button type="button" data-toggle-cluster="1" style="padding:5px 10px;border-radius:5px;border:none;background:#e76f51;color:#ffffff;font-size:11px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
+        ? `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
+        : `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:none;background:#e76f51;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
 
       const startBtn =
         isSelected && !isStart
-          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:11px;font-weight:500;cursor:pointer;">Set as start</button>`
+          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:13px;font-weight:500;cursor:pointer;">Set as start</button>`
           : '';
 
       const marker = L.marker([bus.lat, bus.lng], {
@@ -762,9 +743,9 @@ export function RouteMap({
       }).addTo(layer);
 
       marker.bindPopup(
-        `<div style="min-width:195px;max-width:255px;">` +
-          `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">` +
-          `<div style="font-size:12px;font-weight:600;color:#0f172a;line-height:1.3;">${escapeHtml(bus.name)}</div>` +
+        `<div style="min-width:220px;max-width:280px;">` +
+          `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-right:22px;">` +
+          `<div style="font-size:14px;font-weight:600;color:#0f172a;line-height:1.3;">${escapeHtml(bus.name)}</div>` +
           codeBadge +
           `</div>` +
           roadLine +
@@ -794,50 +775,6 @@ export function RouteMap({
             onSetClusterStartRef.current(clusterItem.id);
             marker.closePopup();
           };
-        }
-
-        if (ltaEnabled && bus.ref && /^\d{5}$/.test(bus.ref)) {
-          const stopCode = bus.ref;
-          const container = el?.querySelector(
-            `[data-lta-arrivals="${stopCode}"]`
-          ) as HTMLElement | null;
-          if (!container) return;
-          void (async () => {
-            try {
-              const resp = await fetch(`/api/bus-arrival?code=${encodeURIComponent(stopCode)}`);
-              if (!resp.ok) {
-                container.textContent = 'Live arrivals unavailable.';
-                return;
-              }
-              const data = (await resp.json()) as {
-                available?: boolean;
-                services?: Array<{
-                  serviceNo: string;
-                  arrivals: Array<{ etaMinutes: number | null; load: string }>;
-                }>;
-              };
-              if (!data.available || !data.services || data.services.length === 0) {
-                container.textContent = 'No upcoming buses right now.';
-                return;
-              }
-              const loadColor = (load: string) =>
-                load === 'LSD' ? '#dc2626' : load === 'SDA' ? '#d97706' : '#059669';
-              const rows = data.services.slice(0, 6).map((svc) => {
-                const times = svc.arrivals
-                  .map((a) => {
-                    const label = a.etaMinutes === 0 ? 'Arr' : `${a.etaMinutes}m`;
-                    return `<span style="color:${loadColor(a.load)};font-weight:600;">${escapeHtml(label)}</span>`;
-                  })
-                  .join('<span style="color:#cbd5e1;"> · </span>');
-                return `<div style="display:flex;justify-content:space-between;gap:8px;font-size:10px;line-height:1.5;"><span style="font-family:'JetBrains Mono',monospace;font-weight:600;color:#0f172a;">${escapeHtml(svc.serviceNo)}</span><span style="font-family:'JetBrains Mono',monospace;">${times}</span></div>`;
-              });
-              container.innerHTML =
-                `<div style="font-size:10px;font-weight:600;color:#0369a1;margin-bottom:2px;">Live Arrivals</div>` +
-                rows.join('');
-            } catch {
-              container.textContent = 'Live arrivals unavailable.';
-            }
-          })();
         }
       });
     };
@@ -895,7 +832,7 @@ export function RouteMap({
       const kindLabel = st.kind === 'lrt' ? 'LRT Station' : 'MRT Station';
       const incoming = incomingLegById[st.clusterId];
       const legHtml = incoming
-        ? `<div style="margin-top:5px;font-family:'JetBrains Mono',monospace;font-size:11px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
+        ? `<div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
         : '';
 
       const clusterItem: ClusterItem = {
@@ -910,12 +847,12 @@ export function RouteMap({
       };
 
       const actionBtn = isSelected
-        ? `<button type="button" data-toggle-cluster="1" style="padding:5px 10px;border-radius:5px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:11px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
-        : `<button type="button" data-toggle-cluster="1" style="padding:5px 10px;border-radius:5px;border:none;background:#e76f51;color:#ffffff;font-size:11px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
+        ? `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
+        : `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:none;background:#e76f51;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
 
       const startBtn =
         isSelected && !isStart
-          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:11px;font-weight:500;cursor:pointer;">Set as start</button>`
+          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:13px;font-weight:500;cursor:pointer;">Set as start</button>`
           : '';
 
       const marker = L.marker([st.lat, st.lng], {
@@ -925,9 +862,9 @@ export function RouteMap({
       }).addTo(layer);
 
       marker.bindPopup(
-        `<div style="min-width:195px;max-width:255px;">` +
-          `<div style="font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;">${kindLabel}</div>` +
-          `<div style="font-size:13px;font-weight:600;color:#0f172a;margin-top:1px;line-height:1.3;">${escapeHtml(st.name)}</div>` +
+        `<div style="min-width:220px;max-width:280px;">` +
+          `<div style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;padding-right:22px;">${kindLabel}</div>` +
+          `<div style="font-size:15px;font-weight:600;color:#0f172a;margin-top:2px;line-height:1.3;">${escapeHtml(st.name)}</div>` +
           lineChips +
           legHtml +
           `<div style="margin-top:8px;padding-top:7px;border-top:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
@@ -1099,20 +1036,20 @@ export function RouteMap({
             type="button"
             onClick={() => setLayersOpen((prev) => !prev)}
             aria-expanded={layersOpen}
-            className={`inline-flex items-center gap-1.5 h-full px-3 text-xs font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+            className={`inline-flex items-center gap-1.5 h-full px-3 text-sm font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
               layersOpen || showTransit || showSheltered
                 ? 'bg-slate-900 text-white shadow-sm'
                 : 'text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.05]'
             }`}
           >
             {transitLoading || shelteredLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" />
             ) : (
-              <Layers className="w-3.5 h-3.5" />
+              <Layers className="w-4 h-4" />
             )}
             <span className="hidden sm:inline">Layers</span>
             {(showTransit || showSheltered) && (
-              <span className="font-mono text-[10px] opacity-80 tabular-nums">
+              <span className="font-mono text-xs opacity-80 tabular-nums">
                 {(showTransit ? 1 : 0) + (showSheltered ? 1 : 0)}
               </span>
             )}
@@ -1120,9 +1057,9 @@ export function RouteMap({
         </div>
 
         {layersOpen && (
-          <div className="pr-pop-in w-[272px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] p-4 text-xs text-slate-700">
+          <div className="pr-pop-in w-[292px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] p-4 text-sm text-slate-700">
             <div className="flex items-center justify-between mb-3.5">
-              <span className="text-[13px] font-semibold text-slate-900 tracking-tight">
+              <span className="text-[15px] font-semibold text-slate-900 tracking-tight">
                 Map Layers
               </span>
               <button
@@ -1131,19 +1068,19 @@ export function RouteMap({
                 className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-900/[0.05] rounded-lg cursor-pointer"
                 aria-label="Close layers menu"
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
             <div>
-              <p className="text-[11px] font-medium text-slate-500 mb-1.5">Basemap</p>
+              <p className="text-xs font-medium text-slate-500 mb-1.5">Basemap</p>
               <div className="grid grid-cols-4 gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-xl">
                 {MAP_STYLE_OPTIONS.map((opt) => (
                   <button
                     key={opt.key}
                     type="button"
                     onClick={() => setMapStyle(opt.key)}
-                    className={`py-1.5 text-[11px] font-medium rounded-[10px] transition-all cursor-pointer whitespace-nowrap ${
+                    className={`py-1.5 text-xs font-medium rounded-[10px] transition-all cursor-pointer whitespace-nowrap ${
                       mapStyle === opt.key
                         ? 'bg-white text-slate-900 shadow-sm'
                         : 'text-slate-600 hover:text-slate-900'
@@ -1165,7 +1102,7 @@ export function RouteMap({
                   onClick={() => setShowTransit((prev) => !prev)}
                   className="w-full flex items-center justify-between gap-2 cursor-pointer select-none"
                 >
-                  <span className="text-[12px] font-medium text-slate-800">
+                  <span className="text-sm font-medium text-slate-800">
                     MRT & Bus Stops
                   </span>
                   <span
@@ -1189,7 +1126,7 @@ export function RouteMap({
                           key={r}
                           type="button"
                           onClick={() => setTransitRadius(r)}
-                          className={`py-1 text-[10px] font-medium rounded-md transition-all cursor-pointer tabular-nums ${
+                          className={`py-1 text-xs font-medium rounded-md transition-all cursor-pointer tabular-nums ${
                             transitRadius === r
                               ? 'bg-white text-slate-900 shadow-sm'
                               : 'text-slate-600 hover:text-slate-900'
@@ -1201,13 +1138,13 @@ export function RouteMap({
                     </div>
 
                     {!queryPointsKey ? (
-                      <p className="text-[11px] text-slate-400">
+                      <p className="text-xs text-slate-400">
                         Plot locations first to load nearby transit.
                       </p>
                     ) : transitError ? (
-                      <p className="text-[11px] text-red-600">{transitError}</p>
+                      <p className="text-xs text-red-600">{transitError}</p>
                     ) : (
-                      <div className="flex items-center gap-2 text-[11px]">
+                      <div className="flex items-center gap-2 text-xs">
                         <button
                           type="button"
                           onClick={() => setShowMrt((prev) => !prev)}
@@ -1245,7 +1182,7 @@ export function RouteMap({
                   onClick={() => setShowSheltered((prev) => !prev)}
                   className="w-full flex items-center justify-between gap-2 cursor-pointer select-none"
                 >
-                  <span className="text-[12px] font-medium text-slate-800">
+                  <span className="text-sm font-medium text-slate-800">
                     Sheltered Walkways
                   </span>
                   <span
@@ -1262,7 +1199,7 @@ export function RouteMap({
                 </button>
 
                 {showSheltered && (
-                  <div className="mt-2 pl-1 text-[11px] text-slate-500">
+                  <div className="mt-2 pl-1 text-xs text-slate-500">
                     {shelteredNeedsZoom ? (
                       <div className="flex items-center justify-between gap-2">
                         <span>Zoom in closer to view paths.</span>
@@ -1304,7 +1241,7 @@ export function RouteMap({
 
       {/* Minimal frosted zoom prompt if sheltered walkways need zoom */}
       {showSheltered && shelteredNeedsZoom && !layersOpen && (
-        <div className="pr-pop-in absolute bottom-20 left-3.5 z-[450] bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/8 rounded-2xl shadow-lg px-3.5 py-2 text-xs text-slate-700 flex items-center gap-2.5">
+        <div className="pr-pop-in absolute bottom-20 left-3.5 z-[450] bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/8 rounded-2xl shadow-lg px-4 py-2.5 text-sm text-slate-700 flex items-center gap-2.5">
           <span>Zoom in to show sheltered walkways.</span>
           <button
             type="button"
