@@ -379,7 +379,7 @@ export default function App() {
   };
 
   return (
-    <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-slate-100">
+    <div className="fixed inset-0 overflow-hidden bg-[#fbf7e8]">
       <RouteMap
         stops={stops}
         clusterItems={clusterItems}

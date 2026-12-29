@@ -15,7 +15,7 @@
 
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
+    background-color: #fbf7e8;
     color: #0f172a;
     font-size: 16px;
   }
@@ -100,6 +100,11 @@
 .leaflet-container {
   font-family: var(--font-sans);
   background: #e2e8f0;
+}
+
+.leaflet-bottom.leaflet-right .leaflet-control-zoom {
+  margin-right: 14px !important;
+  margin-bottom: 14px !important;
 }
 
 .leaflet-bar.leaflet-control-zoom {

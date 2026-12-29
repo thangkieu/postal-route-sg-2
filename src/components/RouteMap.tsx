@@ -1014,7 +1014,9 @@ export function RouteMap({
       {/* Unified Top-Right Frosted Glass Dock: Fit + Layers */}
       <div
         ref={layersMenuRef}
-        className="absolute top-3.5 right-3.5 z-[500] flex flex-col items-end gap-2.5"
+        className={`absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5 ${
+          layersOpen ? 'z-[560]' : 'z-[500]'
+        }`}
       >
         <div className="flex items-center h-11 p-1 bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)]">
           {hasAnyPoints && (
@@ -1057,11 +1059,17 @@ export function RouteMap({
         </div>
 
         {layersOpen && (
-          <div className="pr-pop-in w-[292px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] p-4 text-sm text-slate-700">
-            <div className="flex items-center justify-between mb-3.5">
-              <span className="text-[15px] font-semibold text-slate-900 tracking-tight">
-                Map Layers
-              </span>
+          <>
+            <div
+              className="md:hidden fixed inset-0 z-[550] bg-slate-900/20 backdrop-blur-[1px]"
+              onClick={() => setLayersOpen(false)}
+              aria-hidden="true"
+            />
+            <div className="pr-pop-in fixed left-3.5 right-3.5 bottom-3.5 z-[560] max-h-[75dvh] overflow-y-auto md:static md:w-[292px] md:max-w-[calc(100vw-28px)] bg-white/95 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] p-4 text-sm text-slate-700">
+              <div className="flex items-center justify-between mb-3.5">
+                <span className="text-[15px] font-semibold text-slate-900 tracking-tight">
+                  Map Layers
+                </span>
               <button
                 type="button"
                 onClick={() => setLayersOpen(false)}
@@ -1236,6 +1244,7 @@ export function RouteMap({
               </div>
             </div>
           </div>
+          </>
         )}
       </div>
 

@@ -25,8 +25,8 @@ export default defineConfig(() => {
           short_name: 'PostalRoute',
           description:
             'Singapore postal code and address route planner with sheltered walkways and nearby MRT/bus stops.',
-          theme_color: '#e76f51',
-          background_color: '#fefcfa',
+          theme_color: '#fbf7e8',
+          background_color: '#fbf7e8',
           display: 'standalone',
           start_url: '/',
           scope: '/',
