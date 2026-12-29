@@ -1,0 +1,6 @@
+{
+  "name": "PostalRoute SG",
+  "description": "Singapore postal code route optimizer and distance matrix planner on an interactive map.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
