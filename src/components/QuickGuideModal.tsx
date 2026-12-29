@@ -8,23 +8,23 @@ interface QuickGuideModalProps {
 const GUIDE_STEPS = [
   {
     icon: MapPin,
-    title: 'Plot beneficiary stops',
-    body: 'Tap Postal codes or address to enter HDB blocks or 6-digit postal codes (e.g. Blk 287B Jurong East St 21 or 650309). Up to 100 stops—press Enter after each entry, then tap Plot.',
+    title: 'Plot or reuse a list',
+    body: 'Enter HDB blocks or 6-digit postal codes (e.g. Blk 287B Jurong East St 21 or 650309), paste a whole WhatsApp list, or pick a saved Predefined list to plot in one tap.',
   },
   {
     icon: Route,
-    title: 'Group a delivery run',
-    body: 'Tap any dark pin on the map and select Add to cluster. Coral numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
+    title: 'Tap pins to group a run',
+    body: 'Simply tap any dark pin on the map to add it to your cluster—tap again to remove. Coral numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
   },
   {
     icon: Umbrella,
     title: 'Check sheltered walkways & transit',
-    body: 'Open Layers to view sheltered walkways during rain or nearby MRT & bus stops—you can add a bus stop or station straight into your run.',
+    body: 'Open Layers to view sheltered walkways during rain or nearby MRT & bus stops—tap any bus stop or station to add it straight into your run.',
   },
   {
     icon: Bookmark,
-    title: 'Save regular meal routes',
-    body: 'Tap Save in the bottom route tray to keep recurring Meals on Wheels clusters under Saved for quick access on future delivery rounds.',
+    title: 'Save predefined lists & routes',
+    body: 'Keep simple reusable postal lists under Predefined (so you never re-type them) or save finished meal rounds under Routes in Saved.',
   },
 ];
 

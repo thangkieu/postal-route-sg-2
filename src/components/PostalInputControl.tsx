@@ -24,6 +24,7 @@ import {
 import {
   ClusterItem,
   PostalStop,
+  PredefinedList,
   SAMPLE_POSTAL_CODES,
   SavedCluster,
   UnmatchedPostalCode,
@@ -43,6 +44,10 @@ interface PostalInputControlProps {
   savedClusters: SavedCluster[];
   onLoadSavedCluster: (cluster: SavedCluster) => void;
   onDeleteSavedCluster: (id: string) => void;
+  predefinedLists: PredefinedList[];
+  onSavePredefinedList: (name: string, entries: string[], existingId?: string) => void;
+  onDeletePredefinedList: (id: string) => void;
+  onPlotPredefinedList: (list: PredefinedList) => Promise<boolean>;
   onOpenGuide: () => void;
 }
 
@@ -60,21 +65,29 @@ export function PostalInputControl({
   savedClusters,
   onLoadSavedCluster,
   onDeleteSavedCluster,
+  predefinedLists,
+  onSavePredefinedList,
+  onDeletePredefinedList,
+  onPlotPredefinedList,
   onOpenGuide,
 }: PostalInputControlProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
+  const [savedTab, setSavedTab] = useState<'predefined' | 'routes'>('predefined');
   const [listExpanded, setListExpanded] = useState(false);
   const [draft, setDraft] = useState('');
-  const [inputMode, setInputMode] = useState<'single' | 'bulk'>('single');
+  const [inputMode, setInputMode] = useState<'single' | 'bulk' | 'lists'>('single');
   const [bulkText, setBulkText] = useState('');
+  const [listNameDraft, setListNameDraft] = useState('');
+  const [editingListId, setEditingListId] = useState<string | null>(null);
+  const [savingInlineOpen, setSavingInlineOpen] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
   const bulkTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!panelOpen) return;
+    if (!panelOpen || inputMode === 'lists') return;
     window.setTimeout(() => {
       if (inputMode === 'bulk') {
         bulkTextareaRef.current?.focus();
@@ -258,9 +271,55 @@ export function PostalInputControl({
     setDraft('');
     setBulkText('');
     setPasteNotice(null);
+    setEditingListId(null);
+    setListNameDraft('');
+    setSavingInlineOpen(false);
     setListExpanded(false);
     onClearAll();
   };
+
+  const handleSaveCurrentAsList = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const cleaned = entries.map((item) => item.trim()).filter(Boolean);
+    if (cleaned.length === 0) {
+      setPasteNotice('Add at least one location first');
+      return;
+    }
+    const existing = editingListId
+      ? predefinedLists.find((l) => l.id === editingListId)
+      : undefined;
+    const targetName =
+      listNameDraft.trim() || existing?.name || `List · ${cleaned.length} stops`;
+    onSavePredefinedList(targetName, cleaned, existing?.id);
+    setListNameDraft('');
+    setEditingListId(null);
+    setSavingInlineOpen(false);
+    setPasteNotice(existing ? `Updated "${targetName}"` : `Saved "${targetName}"`);
+  };
+
+  const handleEditPredefinedList = (list: PredefinedList) => {
+    onEntriesChange([...list.entries]);
+    setEditingListId(list.id);
+    setListNameDraft(list.name);
+    setInputMode('single');
+    setSavedOpen(false);
+    setListExpanded(false);
+    setPanelOpen(true);
+  };
+
+  const handleUseAndPlotPredefinedList = async (list: PredefinedList) => {
+    setSavedOpen(false);
+    setListExpanded(false);
+    setEditingListId(null);
+    setListNameDraft('');
+    const ok = await onPlotPredefinedList(list);
+    if (ok) {
+      setPanelOpen(false);
+      setPasteNotice(null);
+    }
+  };
+
+  const totalSavedCount = predefinedLists.length + savedClusters.length;
 
   const clusterIds = new Set(clusterItems.map((c) => c.id));
   const stopLabel = (s: PostalStop) =>
@@ -335,9 +394,9 @@ export function PostalInputControl({
             >
               <Bookmark className="w-4 h-4" />
               <span className="hidden sm:inline">Saved</span>
-              {savedClusters.length > 0 && (
+              {totalSavedCount > 0 && (
                 <span className="font-mono text-xs opacity-75 tabular-nums">
-                  {savedClusters.length}
+                  {totalSavedCount}
                 </span>
               )}
             </button>
@@ -543,9 +602,9 @@ export function PostalInputControl({
             </div>
           </div>
 
-          {/* Mode Toggle: Single vs Bulk Paste */}
+          {/* Mode Toggle: Single vs Bulk Paste vs Predefined Lists */}
           <div className="px-3.5 pb-2.5 flex items-center gap-2">
-            <div className="flex-1 grid grid-cols-2 gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-xl">
+            <div className="flex-1 grid grid-cols-3 gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-xl">
               <button
                 type="button"
                 onClick={() => setInputMode('single')}
@@ -566,18 +625,31 @@ export function PostalInputControl({
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                Bulk Paste
+                Bulk
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputMode('lists')}
+                className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer tabular-nums ${
+                  inputMode === 'lists'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Lists{predefinedLists.length > 0 ? ` (${predefinedLists.length})` : ''}
               </button>
             </div>
-            <button
-              type="button"
-              onClick={() => void handleClipboardButton()}
-              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl bg-[#e76f51]/12 hover:bg-[#e76f51]/20 text-[#c24c30] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              title="Paste from clipboard & extract postal codes"
-            >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              <span>Paste</span>
-            </button>
+            {inputMode !== 'lists' && (
+              <button
+                type="button"
+                onClick={() => void handleClipboardButton()}
+                className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl bg-[#e76f51]/12 hover:bg-[#e76f51]/20 text-[#c24c30] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                title="Paste from clipboard & extract postal codes"
+              >
+                <ClipboardPaste className="w-3.5 h-3.5" />
+                <span>Paste</span>
+              </button>
+            )}
           </div>
 
           {/* Primary Input: Single or Bulk Paste */}
@@ -641,6 +713,87 @@ export function PostalInputControl({
             </div>
           )}
 
+          {inputMode === 'lists' && (
+            <div className="px-3.5 pb-2.5 space-y-2.5">
+              {entries.length > 0 && (
+                <form onSubmit={handleSaveCurrentAsList} className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={listNameDraft}
+                    onChange={(e) => setListNameDraft(e.target.value)}
+                    placeholder={
+                      editingListId ? 'Update list name...' : 'Name current list (e.g. Mon AM)'
+                    }
+                    className="flex-1 min-w-0 px-3 h-9 text-xs bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all text-slate-900 placeholder:text-slate-400"
+                  />
+                  <button
+                    type="submit"
+                    className="h-9 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    {editingListId ? 'Update' : `Save (${entries.length})`}
+                  </button>
+                </form>
+              )}
+
+              {predefinedLists.length === 0 ? (
+                <div className="px-3 py-5 rounded-xl bg-slate-50/90 ring-1 ring-slate-900/5 text-center space-y-1.5">
+                  <p className="text-xs font-medium text-slate-700">No predefined lists yet</p>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    Add or paste postal codes in <strong>Single</strong> or <strong>Bulk</strong>, then save them here to reuse anytime.
+                  </p>
+                </div>
+              ) : (
+                <ul className="max-h-[34dvh] overflow-y-auto space-y-1.5">
+                  {predefinedLists.map((list) => (
+                    <li
+                      key={list.id}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 ring-1 ring-slate-900/5 hover:bg-slate-100/80 transition-colors"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-slate-900 truncate">
+                          {list.name}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate tabular-nums">
+                          {list.entries.length} {list.entries.length === 1 ? 'stop' : 'stops'} ·{' '}
+                          {list.entries.slice(0, 3).join(', ')}
+                          {list.entries.length > 3 ? '…' : ''}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleUseAndPlotPredefinedList(list)}
+                          disabled={geocoding}
+                          className="h-7 px-2.5 rounded-lg bg-[#e76f51] hover:bg-[#cf5639] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45"
+                        >
+                          Plot
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleEditPredefinedList(list)}
+                          title="Edit list"
+                          aria-label={`Edit ${list.name}`}
+                          className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeletePredefinedList(list.id)}
+                          title="Delete list"
+                          aria-label={`Delete ${list.name}`}
+                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {pasteNotice && (
             <div className="mx-3.5 mb-2 px-2.5 py-1.5 rounded-lg bg-[#e76f51]/10 text-[#b8462a] text-xs font-medium">
               {pasteNotice}
@@ -648,7 +801,7 @@ export function PostalInputControl({
           )}
 
           {/* Added Items List (editable per-row + X remove) */}
-          {entries.length > 0 && (
+          {entries.length > 0 && inputMode !== 'lists' && (
             <div className="px-2.5 pb-2 max-h-[34dvh] overflow-y-auto space-y-1">
               {entries.map((val, idx) => (
                 <div
@@ -692,12 +845,56 @@ export function PostalInputControl({
             </div>
           )}
 
+          {/* Optional Inline Save as Predefined List */}
+          {savingInlineOpen && entries.length > 0 && inputMode !== 'lists' && (
+            <form
+              onSubmit={handleSaveCurrentAsList}
+              className="mx-3.5 mb-2.5 pt-2 border-t border-slate-900/6 flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={listNameDraft}
+                onChange={(e) => setListNameDraft(e.target.value)}
+                placeholder="List name (e.g. Jurong AM)"
+                autoFocus
+                className="flex-1 min-w-0 px-3 h-8.5 text-xs bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all text-slate-900 placeholder:text-slate-400"
+              />
+              <button
+                type="submit"
+                className="h-8.5 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                {editingListId ? 'Update' : 'Save'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavingInlineOpen(false)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg cursor-pointer"
+                aria-label="Cancel saving list"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
+
           {/* Footer CTA */}
           <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-900/6 flex items-center justify-between gap-2">
-            <span className="text-xs text-slate-500 tabular-nums">
-              {totalDraftCount} {totalDraftCount === 1 ? 'location' : 'locations'}
-            </span>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                {totalDraftCount} {totalDraftCount === 1 ? 'location' : 'locations'}
+              </span>
+              {entries.length > 0 && inputMode !== 'lists' && !savingInlineOpen && (
+                <button
+                  type="button"
+                  onClick={() => setSavingInlineOpen(true)}
+                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  title="Save as predefined list"
+                >
+                  <Bookmark className="w-3 h-3" />
+                  <span>{editingListId ? 'Update list' : 'Save list'}</span>
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
               {(entries.length > 0 || hasPlotted) && (
                 <button
                   type="button"
@@ -727,11 +924,11 @@ export function PostalInputControl({
         </div>
       )}
 
-      {/* Sleek Saved Lists Frosted Popover */}
+      {/* Sleek Saved Lists Frosted Popover (Predefined Lists + Saved Routes) */}
       {savedOpen && !panelOpen && (
-        <div className="pr-pop-in w-[320px] sm:w-[348px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.26)] overflow-hidden text-sm">
+        <div className="pr-pop-in w-[320px] sm:w-[348px] max-w-[calc(100vw-28px)] bg-white/95 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.26)] overflow-hidden text-sm">
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-900/6">
-            <span className="font-semibold text-slate-900 tracking-tight">Saved Lists</span>
+            <span className="font-semibold text-slate-900 tracking-tight">Saved</span>
             <button
               type="button"
               onClick={() => setSavedOpen(false)}
@@ -742,9 +939,120 @@ export function PostalInputControl({
             </button>
           </div>
 
-          {savedClusters.length === 0 ? (
+          <div className="px-3.5 pt-2.5 pb-2">
+            <div className="grid grid-cols-2 gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-xl">
+              <button
+                type="button"
+                onClick={() => setSavedTab('predefined')}
+                className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer tabular-nums ${
+                  savedTab === 'predefined'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Predefined ({predefinedLists.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setSavedTab('routes')}
+                className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer tabular-nums ${
+                  savedTab === 'routes'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Routes ({savedClusters.length})
+              </button>
+            </div>
+          </div>
+
+          {savedTab === 'predefined' ? (
+            <div>
+              {predefinedLists.length === 0 ? (
+                <div className="px-5 py-6 text-center space-y-3">
+                  <p className="text-[13px] text-slate-500 leading-relaxed">
+                    Save simple postal code lists here so you never have to re-type them.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSavedOpen(false);
+                      setInputMode('bulk');
+                      setPanelOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#e76f51] hover:bg-[#cf5639] text-white text-xs font-semibold transition-colors cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Create list</span>
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <ul className="max-h-[42dvh] overflow-y-auto divide-y divide-slate-900/5">
+                    {predefinedLists.map((list) => (
+                      <li
+                        key={list.id}
+                        className="px-4 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-900/[0.03] transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-medium text-slate-900 truncate">
+                            {list.name}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate tabular-nums">
+                            {list.entries.length} stop{list.entries.length === 1 ? '' : 's'} ·{' '}
+                            {list.entries.slice(0, 3).join(', ')}
+                            {list.entries.length > 3 ? '…' : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleUseAndPlotPredefinedList(list)}
+                            disabled={geocoding}
+                            className="inline-flex items-center gap-0.5 px-2.5 py-1 text-[13px] font-semibold text-white bg-[#e76f51] hover:bg-[#cf5639] rounded-lg transition-colors cursor-pointer disabled:opacity-45"
+                          >
+                            Plot
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditPredefinedList(list)}
+                            className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Edit ${list.name}`}
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onDeletePredefinedList(list.id)}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Delete ${list.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="px-4 py-2.5 bg-slate-50/75 border-t border-slate-900/5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSavedOpen(false);
+                        setInputMode('lists');
+                        setPanelOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#c24c30] hover:text-[#9f3b22] cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>New predefined list</span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+          ) : savedClusters.length === 0 ? (
             <p className="px-5 py-7 text-center text-[13px] text-slate-500 leading-relaxed">
-              Select pins, MRT stations, or bus stops on the map and tap Save to access them anytime.
+              Tap pins on the map to build a route, then tap Save in the bottom tray to keep it here.
             </p>
           ) : (
             <ul className="max-h-[45dvh] overflow-y-auto divide-y divide-slate-900/5">

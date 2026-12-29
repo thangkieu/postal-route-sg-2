@@ -7,10 +7,8 @@ import {
   MapStyleKey,
   OptimizedRouteData,
   PostalStop,
-  RouteLegSummary,
   TransitItem,
 } from '../types';
-import { formatDistanceKm, formatDuration } from '../lib/geo';
 import {
   fetchNearbyTransitDirect,
   fetchShelteredWalkwaysDirect,
@@ -75,7 +73,6 @@ export function RouteMap({
   focusRequest,
   fitRequestSeq,
   onToggleClusterItem,
-  onSetClusterStart,
 }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -105,15 +102,12 @@ export function RouteMap({
   const [transitError, setTransitError] = useState<string | null>(null);
   const [transitStations, setTransitStations] = useState<TransitItem[]>([]);
   const [transitBusStops, setTransitBusStops] = useState<TransitItem[]>([]);
-  const [ltaEnabled, setLtaEnabled] = useState(false);
   const [layersOpen, setLayersOpen] = useState(false);
   const layersMenuRef = useRef<HTMLDivElement | null>(null);
 
   const onToggleClusterRef = useRef(onToggleClusterItem);
-  const onSetClusterStartRef = useRef(onSetClusterStart);
   useEffect(() => {
     onToggleClusterRef.current = onToggleClusterItem;
-    onSetClusterStartRef.current = onSetClusterStart;
   });
 
   // Track cluster order & lookup maps
@@ -134,18 +128,6 @@ export function RouteMap({
     for (const item of clusterItems) dict[item.id] = item;
     return dict;
   }, [clusterItems]);
-
-  const incomingLegById = useMemo(() => {
-    const dict: Record<string, RouteLegSummary> = {};
-    if (route) {
-      for (let i = 0; i < route.legs.length; i++) {
-        const leg = route.legs[i];
-        if (route.returnsToStart && i === route.legs.length - 1) continue;
-        dict[leg.toId] = leg;
-      }
-    }
-    return dict;
-  }, [route]);
 
   // Combined reference points for nearby transit lookups
   const combinedQueryPoints = useMemo(() => {
@@ -429,7 +411,6 @@ export function RouteMap({
         }
         setTransitStations(data.stations ?? []);
         setTransitBusStops(data.busStops ?? []);
-        setLtaEnabled(false);
       } catch {
         if (reqId !== transitReqIdRef.current) return;
         setTransitError('Failed to load transit.');
@@ -495,51 +476,14 @@ export function RouteMap({
     const layer = markersLayerRef.current;
 
     const renderedIds = new Set<string>();
-    const totalClusterCount = Object.keys(clusterOrderIndexById).length;
-
-    const attachClusterPopupHandlers = (
-      marker: L.Marker,
-      clusterItem: ClusterItem,
-      isSelected: boolean,
-      isStart: boolean
-    ) => {
-      marker.on('popupopen', (e) => {
-        const el = e.popup.getElement();
-        const toggleBtn = el?.querySelector(
-          '[data-toggle-cluster]'
-        ) as HTMLButtonElement | null;
-        if (toggleBtn) {
-          toggleBtn.onclick = () => {
-            onToggleClusterRef.current(clusterItem);
-            marker.closePopup();
-          };
-        }
-        const startBtn = el?.querySelector(
-          '[data-set-start]'
-        ) as HTMLButtonElement | null;
-        if (startBtn && isSelected && !isStart) {
-          startBtn.onclick = () => {
-            onSetClusterStartRef.current(clusterItem.id);
-            marker.closePopup();
-          };
-        }
-      });
-    };
 
     const renderPostalMarker = (
       clusterItem: ClusterItem,
-      formattedAddress: string,
-      isPostalSix: boolean
+      formattedAddress: string
     ) => {
       renderedIds.add(clusterItem.id);
       const orderIdx = clusterOrderIndexById[clusterItem.id];
       const isSelected = orderIdx !== undefined;
-      const isStart = isSelected && orderIdx === 0;
-      const isEnd =
-        isSelected &&
-        totalClusterCount > 1 &&
-        orderIdx === totalClusterCount - 1 &&
-        !route?.returnsToStart;
 
       let icon: L.DivIcon;
       if (isSelected) {
@@ -576,42 +520,15 @@ export function RouteMap({
         });
       }
 
-      const incoming = incomingLegById[clusterItem.id];
-      const legHtml = incoming
-        ? `<div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
-        : '';
-
-      const actionBtn = isSelected
-        ? `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
-        : `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:none;background:#e76f51;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
-
-      const startBtn =
-        isSelected && !isStart
-          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:13px;font-weight:500;cursor:pointer;">Set as start</button>`
-          : '';
-
       const marker = L.marker([clusterItem.lat, clusterItem.lng], {
         icon,
         zIndexOffset: isSelected ? 900 : 400,
-        title: clusterItem.label,
+        title: `${clusterItem.label} — ${formattedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
       }).addTo(layer);
 
-      marker.bindPopup(
-        `<div style="min-width:220px;max-width:280px;">` +
-          `<div style="display:flex;align-items:center;gap:8px;padding-right:22px;margin-bottom:4px;">` +
-          `<span style="font-family:${isPostalSix ? "'JetBrains Mono',monospace" : 'inherit'};font-size:15px;font-weight:600;color:#0f172a;">${escapeHtml(clusterItem.label)}</span>` +
-          `${isSelected ? `<span style="font-size:11.5px;color:#c24c30;background:rgba(231,111,81,0.12);padding:1px 7px;border-radius:9999px;font-weight:600;white-space:nowrap;">#${orderIdx + 1}${isStart ? ' · Start' : isEnd ? ' · End' : ''}</span>` : ''}` +
-          `</div>` +
-          `<p style="font-size:13px;line-height:1.4;color:#475569;margin:0;">${escapeHtml(formattedAddress)}</p>` +
-          legHtml +
-          `<div style="margin-top:8px;padding-top:7px;border-top:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
-          actionBtn +
-          startBtn +
-          `</div>` +
-          `</div>`
-      );
-
-      attachClusterPopupHandlers(marker, clusterItem, isSelected, isStart);
+      marker.on('click', () => {
+        onToggleClusterRef.current(clusterItem);
+      });
     };
 
     for (const stop of stops) {
@@ -625,16 +542,16 @@ export function RouteMap({
         lat: stop.lat,
         lng: stop.lng,
       };
-      renderPostalMarker(item, stop.formattedAddress, isPostalSix);
+      renderPostalMarker(item, stop.formattedAddress);
     }
 
     // Ensure saved cluster postal items that aren't currently in `stops` still show
     for (const c of clusterItems) {
       if (c.kind === 'postal' && !renderedIds.has(c.id)) {
-        renderPostalMarker(c, c.subtitle || c.label, /^\d{6}$/.test(c.label));
+        renderPostalMarker(c, c.subtitle || c.label);
       }
     }
-  }, [stops, clusterItems, clusterOrderIndexById, incomingLegById, route]);
+  }, [stops, clusterItems, clusterOrderIndexById]);
 
   // Render MRT/LRT and Bus stop markers (overlay OR pinned because they are in cluster)
   useEffect(() => {
@@ -667,7 +584,6 @@ export function RouteMap({
       renderedBusIds.add(bus.clusterId);
       const orderIdx = clusterOrderIndexById[bus.clusterId];
       const isSelected = orderIdx !== undefined;
-      const isStart = isSelected && orderIdx === 0;
 
       const bg = isSelected ? '#e76f51' : isNight ? '#38bdf8' : '#0284c7';
       const fg = isSelected ? '#ffffff' : isNight ? '#0c4a6e' : '#ffffff';
@@ -675,47 +591,11 @@ export function RouteMap({
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
-        html: `<div style="position:relative;width:${isSelected ? 24 : 19}px;height:${isSelected ? 24 : 19}px;border-radius:5px;background:${bg};color:${fg};border:1.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-family:'${isSelected ? 'JetBrains Mono' : 'Plus Jakarta Sans'}',sans-serif;font-size:${isSelected ? 11 : 10}px;font-weight:700;${ring}">${isSelected ? orderIdx + 1 : 'B'}</div>`,
+        html: `<div style="position:relative;width:${isSelected ? 24 : 19}px;height:${isSelected ? 24 : 19}px;border-radius:5px;background:${bg};color:${fg};border:1.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-family:'${isSelected ? 'JetBrains Mono' : 'Plus Jakarta Sans'}',sans-serif;font-size:${isSelected ? 11 : 10}px;font-weight:700;cursor:pointer;${ring}">${isSelected ? orderIdx + 1 : 'B'}</div>`,
         iconSize: isSelected ? [24, 24] : [19, 19],
         iconAnchor: isSelected ? [12, 12] : [9.5, 9.5],
         popupAnchor: [0, -12],
       });
-
-      const servicesList = bus.services ?? [];
-      const servicesHtml =
-        servicesList.length > 0
-          ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:3px;">${servicesList
-              .slice(0, 12)
-              .map(
-                (svc) =>
-                  `<span style="font-family:'JetBrains Mono',monospace;font-size:10px;padding:1px 4px;border-radius:3px;background:#f1f5f9;color:#0f172a;border:1px solid #e2e8f0;">${escapeHtml(svc)}</span>`
-              )
-              .join('')}${
-              servicesList.length > 12
-                ? `<span style="font-size:10px;color:#64748b;padding:1px 2px;">+${servicesList.length - 12}</span>`
-                : ''
-            }</div>`
-          : '';
-
-      const roadLine = bus.road
-        ? `<div style="font-size:13px;color:#475569;margin-top:2px;">${escapeHtml(bus.road)}</div>`
-        : '';
-      const shelterLine = bus.sheltered
-        ? `<div style="font-size:11.5px;font-weight:500;color:#b45309;margin-top:3px;">Sheltered</div>`
-        : '';
-      const codeBadge = bus.ref
-        ? `<span style="font-family:'JetBrains Mono',monospace;font-size:11.5px;color:#0369a1;background:#e0f2fe;padding:1px 6px;border-radius:4px;flex-shrink:0;">${escapeHtml(bus.ref)}</span>`
-        : '';
-
-      const incoming = incomingLegById[bus.clusterId];
-      const legHtml = incoming
-        ? `<div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
-        : '';
-
-      const arrivalsSlotHtml =
-        ltaEnabled && bus.ref && /^\d{5}$/.test(bus.ref)
-          ? `<div data-lta-arrivals="${escapeHtml(bus.ref)}" style="margin-top:6px;padding-top:5px;border-top:1px solid #f1f5f9;font-size:12px;color:#64748b;">Loading live arrivals...</div>`
-          : '';
 
       const clusterItem: ClusterItem = {
         id: bus.clusterId,
@@ -727,55 +607,14 @@ export function RouteMap({
         ref: bus.ref,
       };
 
-      const actionBtn = isSelected
-        ? `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
-        : `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:none;background:#e76f51;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
-
-      const startBtn =
-        isSelected && !isStart
-          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:13px;font-weight:500;cursor:pointer;">Set as start</button>`
-          : '';
-
       const marker = L.marker([bus.lat, bus.lng], {
         icon,
         zIndexOffset: isSelected ? 880 : 60,
-        title: bus.ref ? `Bus Stop ${bus.ref}: ${bus.name}` : bus.name,
+        title: `${bus.ref ? `Bus Stop ${bus.ref}: ${bus.name}` : bus.name} (tap to ${isSelected ? 'remove' : 'add'})`,
       }).addTo(layer);
 
-      marker.bindPopup(
-        `<div style="min-width:220px;max-width:280px;">` +
-          `<div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-right:22px;">` +
-          `<div style="font-size:14px;font-weight:600;color:#0f172a;line-height:1.3;">${escapeHtml(bus.name)}</div>` +
-          codeBadge +
-          `</div>` +
-          roadLine +
-          servicesHtml +
-          shelterLine +
-          arrivalsSlotHtml +
-          legHtml +
-          `<div style="margin-top:8px;padding-top:7px;border-top:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
-          actionBtn +
-          startBtn +
-          `</div>` +
-          `</div>`
-      );
-
-      marker.on('popupopen', (e) => {
-        const el = e.popup.getElement();
-        const toggleBtn = el?.querySelector('[data-toggle-cluster]') as HTMLButtonElement | null;
-        if (toggleBtn) {
-          toggleBtn.onclick = () => {
-            onToggleClusterRef.current(clusterItem);
-            marker.closePopup();
-          };
-        }
-        const sBtn = el?.querySelector('[data-set-start]') as HTMLButtonElement | null;
-        if (sBtn && isSelected && !isStart) {
-          sBtn.onclick = () => {
-            onSetClusterStartRef.current(clusterItem.id);
-            marker.closePopup();
-          };
-        }
+      marker.on('click', () => {
+        onToggleClusterRef.current(clusterItem);
       });
     };
 
@@ -792,7 +631,6 @@ export function RouteMap({
       renderedStationIds.add(st.clusterId);
       const orderIdx = clusterOrderIndexById[st.clusterId];
       const isSelected = orderIdx !== undefined;
-      const isStart = isSelected && orderIdx === 0;
 
       const refs = st.ref
         ? st.ref
@@ -812,29 +650,13 @@ export function RouteMap({
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
-        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? '#e76f51' : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
+        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? '#e76f51' : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
         popupAnchor: [0, -14],
       });
 
-      const lineChips =
-        refs.length > 0
-          ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;gap:4px;">${refs
-              .map((code, i) => {
-                const bg = colours[i] || primaryColour;
-                const fg = getContrastTextColor(bg);
-                return `<span style="font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:600;padding:1px 6px;border-radius:9999px;background:${bg};color:${fg};">${escapeHtml(code)}</span>`;
-              })
-              .join('')}</div>`
-          : '';
-
       const kindLabel = st.kind === 'lrt' ? 'LRT Station' : 'MRT Station';
-      const incoming = incomingLegById[st.clusterId];
-      const legHtml = incoming
-        ? `<div style="margin-top:6px;font-family:'JetBrains Mono',monospace;font-size:12.5px;color:#c24c30;">${escapeHtml(formatDistanceKm(incoming.distanceMeters))} · ${escapeHtml(formatDuration(incoming.durationMillis))} from previous</div>`
-        : '';
-
       const clusterItem: ClusterItem = {
         id: st.clusterId,
         kind: st.kind,
@@ -846,50 +668,14 @@ export function RouteMap({
         colour: primaryColour,
       };
 
-      const actionBtn = isSelected
-        ? `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;font-size:13px;font-weight:600;cursor:pointer;">Remove from cluster</button>`
-        : `<button type="button" data-toggle-cluster="1" style="padding:6px 12px;border-radius:7px;border:none;background:#e76f51;color:#ffffff;font-size:13px;font-weight:600;cursor:pointer;">Add to cluster</button>`;
-
-      const startBtn =
-        isSelected && !isStart
-          ? `<button type="button" data-set-start="1" style="background:none;border:none;padding:0;color:#c24c30;font-size:13px;font-weight:500;cursor:pointer;">Set as start</button>`
-          : '';
-
       const marker = L.marker([st.lat, st.lng], {
         icon,
         zIndexOffset: isSelected ? 890 : 120,
-        title: `${st.name} (${kindLabel})`,
+        title: `${st.name} (${kindLabel}) — tap to ${isSelected ? 'remove' : 'add'}`,
       }).addTo(layer);
 
-      marker.bindPopup(
-        `<div style="min-width:220px;max-width:280px;">` +
-          `<div style="font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:#64748b;padding-right:22px;">${kindLabel}</div>` +
-          `<div style="font-size:15px;font-weight:600;color:#0f172a;margin-top:2px;line-height:1.3;">${escapeHtml(st.name)}</div>` +
-          lineChips +
-          legHtml +
-          `<div style="margin-top:8px;padding-top:7px;border-top:1px solid #f1f5f9;display:flex;align-items:center;justify-content:space-between;gap:8px;">` +
-          actionBtn +
-          startBtn +
-          `</div>` +
-          `</div>`
-      );
-
-      marker.on('popupopen', (e) => {
-        const el = e.popup.getElement();
-        const toggleBtn = el?.querySelector('[data-toggle-cluster]') as HTMLButtonElement | null;
-        if (toggleBtn) {
-          toggleBtn.onclick = () => {
-            onToggleClusterRef.current(clusterItem);
-            marker.closePopup();
-          };
-        }
-        const sBtn = el?.querySelector('[data-set-start]') as HTMLButtonElement | null;
-        if (sBtn && isSelected && !isStart) {
-          sBtn.onclick = () => {
-            onSetClusterStartRef.current(clusterItem.id);
-            marker.closePopup();
-          };
-        }
+      marker.on('click', () => {
+        onToggleClusterRef.current(clusterItem);
       });
     };
 
@@ -958,9 +744,7 @@ export function RouteMap({
     transitBusStops,
     clusterItems,
     clusterOrderIndexById,
-    incomingLegById,
     mapStyle,
-    ltaEnabled,
     clusterById,
   ]);
 
@@ -988,22 +772,27 @@ export function RouteMap({
     map.fitBounds(L.latLngBounds(pts), { padding: [64, 64] });
   }, [stops, clusterItems]);
 
+  const fitAllPointsRef = useRef(fitAllPoints);
+  useEffect(() => {
+    fitAllPointsRef.current = fitAllPoints;
+  });
+
   const stopsBoundsKey = stops.map((s) => s.id).sort().join(',');
   useEffect(() => {
-    if (stops.length === 0) {
+    if (!stopsBoundsKey) {
       lastFittedKeyRef.current = '';
       return;
     }
     if (lastFittedKeyRef.current === stopsBoundsKey) return;
     lastFittedKeyRef.current = stopsBoundsKey;
-    fitAllPoints();
-  }, [stops, stopsBoundsKey, fitAllPoints]);
+    fitAllPointsRef.current();
+  }, [stopsBoundsKey]);
 
   useEffect(() => {
     if (fitRequestSeq > 0) {
-      fitAllPoints();
+      fitAllPointsRef.current();
     }
-  }, [fitRequestSeq, fitAllPoints]);
+  }, [fitRequestSeq]);
 
   const hasAnyPoints = stops.length > 0 || clusterItems.length > 0;
 

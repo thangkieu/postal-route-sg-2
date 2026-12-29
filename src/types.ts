@@ -88,6 +88,13 @@ export interface SavedRouteBatch {
   tripType: RouteTripType;
 }
 
+export interface PredefinedList {
+  id: string;
+  name: string;
+  entries: string[];
+  updatedAt: number;
+}
+
 export interface UnmatchedPostalCode {
   postalCode: string;
   reason: string;

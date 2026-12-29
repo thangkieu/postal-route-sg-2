@@ -3,6 +3,7 @@ import {
   ClusterItem,
   OptimizedRouteData,
   PostalStop,
+  PredefinedList,
   RouteLegSummary,
   RouteTripType,
   SavedCluster,
@@ -19,11 +20,23 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { QuickGuideModal } from './components/QuickGuideModal';
 
 const SAVED_CLUSTERS_KEY = 'postalroute_sg_saved_clusters_v2';
+const PREDEFINED_LISTS_KEY = 'postalroute_sg_predefined_lists_v1';
 const GUIDE_SEEN_KEY = 'postalroute_sg_guide_seen_v1';
 
 function loadSavedClusters(): SavedCluster[] {
   try {
     const raw = localStorage.getItem(SAVED_CLUSTERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadPredefinedLists(): PredefinedList[] {
+  try {
+    const raw = localStorage.getItem(PREDEFINED_LISTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -49,6 +62,9 @@ export default function App() {
 
   const [savedClusters, setSavedClusters] = useState<SavedCluster[]>(() =>
     loadSavedClusters()
+  );
+  const [predefinedLists, setPredefinedLists] = useState<PredefinedList[]>(() =>
+    loadPredefinedLists()
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{
@@ -83,6 +99,14 @@ export default function App() {
       // Ignore storage quota issues
     }
   }, [savedClusters]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREDEFINED_LISTS_KEY, JSON.stringify(predefinedLists));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [predefinedLists]);
 
   const showNotice = useCallback((msg: string) => {
     setNotice(msg);
@@ -378,6 +402,52 @@ export default function App() {
     showNotice('Saved list deleted');
   };
 
+  const handleSavePredefinedList = (
+    name: string,
+    listEntries: string[],
+    existingId?: string
+  ) => {
+    const cleaned = Array.from(
+      new Set(listEntries.map((e) => e.trim()).filter(Boolean))
+    ).slice(0, 100);
+    if (cleaned.length === 0) return;
+    const trimmedName = name.trim() || `List · ${cleaned.length} stops`;
+
+    setPredefinedLists((prev) => {
+      if (existingId && prev.some((p) => p.id === existingId)) {
+        return prev
+          .map((p) =>
+            p.id === existingId
+              ? { ...p, name: trimmedName, entries: cleaned, updatedAt: Date.now() }
+              : p
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+      }
+      const nextItem: PredefinedList = {
+        id: `${Date.now()}`,
+        name: trimmedName,
+        entries: cleaned,
+        updatedAt: Date.now(),
+      };
+      return [nextItem, ...prev].slice(0, 40);
+    });
+    showNotice(existingId ? `Updated ${trimmedName}` : `Saved ${trimmedName}`);
+  };
+
+  const handleDeletePredefinedList = (id: string) => {
+    setPredefinedLists((prev) => prev.filter((p) => p.id !== id));
+    showNotice('Predefined list deleted');
+  };
+
+  const handlePlotPredefinedList = async (list: PredefinedList): Promise<boolean> => {
+    setEntries([...list.entries]);
+    const ok = await handlePlot(list.entries);
+    if (ok) {
+      showNotice(`Plotted ${list.name}`);
+    }
+    return ok;
+  };
+
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#fbf7e8]">
       <RouteMap
@@ -417,12 +487,16 @@ export default function App() {
         savedClusters={savedClusters}
         onLoadSavedCluster={handleLoadSavedCluster}
         onDeleteSavedCluster={handleDeleteSavedCluster}
+        predefinedLists={predefinedLists}
+        onSavePredefinedList={handleSavePredefinedList}
+        onDeletePredefinedList={handleDeletePredefinedList}
+        onPlotPredefinedList={handlePlotPredefinedList}
         onOpenGuide={() => setGuideOpen(true)}
       />
 
       {stops.length > 0 && clusterItems.length === 0 && (
         <div className="pointer-events-none pr-pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-[450] px-4 py-2.5 rounded-2xl bg-white/88 backdrop-blur-xl ring-1 ring-slate-900/8 shadow-[0_12px_30px_-8px_rgba(15,23,42,0.18)] text-sm font-medium text-slate-700 whitespace-nowrap max-w-[calc(100vw-28px)] truncate">
-          Tap any pin, MRT, or bus stop to build a cluster
+          Tap any pin to add to cluster · Tap again to remove
         </div>
       )}
 
