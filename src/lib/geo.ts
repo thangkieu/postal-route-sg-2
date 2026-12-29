@@ -14,7 +14,7 @@ export interface ParsedPostalInput {
   truncatedCount: number;
 }
 
-const MAX_STOPS = 25;
+const MAX_STOPS = 100;
 
 /**
  * Extracts Singapore 6-digit postal codes from free-form text (newlines,

@@ -19,9 +19,23 @@ export interface TransitItem {
   nearestDistanceMeters: number;
 }
 
+export type ClusterItemKind = 'postal' | 'mrt' | 'lrt' | 'bus';
+
+export interface ClusterItem {
+  id: string;
+  kind: ClusterItemKind;
+  label: string;
+  subtitle?: string;
+  lat: number;
+  lng: number;
+  ref?: string;
+  colour?: string;
+}
+
 export interface PostalStop {
   id: string;
   postalCode: string;
+  query?: string;
   lat: number;
   lng: number;
   formattedAddress: string;
@@ -54,6 +68,15 @@ export interface DistanceMatrixData {
   durations: (number | null)[][]; // milliseconds (null when unavailable)
   source: 'road' | 'straight';
   note?: string;
+}
+
+export interface SavedCluster {
+  id: string;
+  name: string;
+  items: ClusterItem[];
+  savedAt: number;
+  travelMode: TravelModeKey;
+  tripType: RouteTripType;
 }
 
 export interface SavedRouteBatch {

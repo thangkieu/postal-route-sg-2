@@ -24,6 +24,7 @@ interface LatLng {
 }
 
 interface GeocodeResult {
+  query: string;
   postalCode: string;
   found: boolean;
   lat?: number;
@@ -97,12 +98,13 @@ async function getOneMapToken(): Promise<string | null> {
 }
 
 async function geocodeWithOneMap(
-  code: string,
+  input: string,
   token: string
 ): Promise<GeocodeResult | null> {
+  const isPostal = POSTAL_REGEX.test(input);
   try {
     const params = new URLSearchParams({
-      searchVal: code,
+      searchVal: input,
       returnGeom: 'Y',
       getAddrDetails: 'Y',
       pageNum: '1',
@@ -124,16 +126,24 @@ async function geocodeWithOneMap(
         POSTAL?: string;
       }>;
     };
-    const match =
-      data.results?.find((r) => r.POSTAL === code) ?? data.results?.[0];
+    const match = isPostal
+      ? data.results?.find((r) => r.POSTAL === input) ?? data.results?.[0]
+      : data.results?.[0];
     if (!match?.LATITUDE || !match?.LONGITUDE) return null;
     const lat = Number(match.LATITUDE);
     const lng = Number(match.LONGITUDE);
     if (!Number.isFinite(lat) || !Number.isFinite(lng) || !isWithinSingapore(lat, lng)) {
       return null;
     }
+    const resolvedPostal =
+      match.POSTAL && POSTAL_REGEX.test(match.POSTAL)
+        ? match.POSTAL
+        : isPostal
+          ? input
+          : '';
     return {
-      postalCode: code,
+      query: input,
+      postalCode: resolvedPostal,
       found: true,
       lat,
       lng,
@@ -141,8 +151,8 @@ async function geocodeWithOneMap(
         match.ADDRESS && match.ADDRESS !== 'NIL'
           ? match.ADDRESS
           : match.BUILDING && match.BUILDING !== 'NIL'
-            ? `${match.BUILDING}, Singapore ${code}`
-            : `Singapore ${code}`,
+            ? `${match.BUILDING}${resolvedPostal ? `, Singapore ${resolvedPostal}` : ', Singapore'}`
+            : input,
       source: 'onemap',
     };
   } catch {
@@ -150,13 +160,129 @@ async function geocodeWithOneMap(
   }
 }
 
-async function geocodeWithNominatim(code: string): Promise<GeocodeResult> {
-  const queries = [
-    `postalcode=${encodeURIComponent(code)}&countrycodes=sg&format=json&addressdetails=1&limit=1`,
-    `q=${encodeURIComponent(`Singapore ${code}`)}&countrycodes=sg&format=json&addressdetails=1&limit=1`,
+const SG_ABBREV_RULES: ReadonlyArray<[RegExp, string]> = [
+  [/\bSt\b\.?/gi, 'Street'],
+  [/\bAve\b\.?/gi, 'Avenue'],
+  [/\bRd\b\.?/gi, 'Road'],
+  [/\bDr\b\.?/gi, 'Drive'],
+  [/\bCres\b\.?/gi, 'Crescent'],
+  [/\bCl\b\.?/gi, 'Close'],
+  [/\bCt\b\.?/gi, 'Court'],
+  [/\bLor\b\.?/gi, 'Lorong'],
+  [/\bJln\b\.?/gi, 'Jalan'],
+  [/\bBt\b\.?/gi, 'Bukit'],
+  [/\bTg\b\.?/gi, 'Tanjong'],
+  [/\bKg\b\.?/gi, 'Kampong'],
+  [/\bCtrl\b\.?/gi, 'Central'],
+  [/\bBlvd\b\.?/gi, 'Boulevard'],
+  [/\bPkwy\b\.?/gi, 'Parkway'],
+  [/\bPk\b\.?/gi, 'Park'],
+  [/\bPl\b\.?/gi, 'Place'],
+  [/\bSq\b\.?/gi, 'Square'],
+  [/\bTer\b\.?/gi, 'Terrace'],
+  [/\bLk\b\.?/gi, 'Link'],
+  [/\bLn\b\.?/gi, 'Lane'],
+  [/\bHwy\b\.?/gi, 'Highway'],
+  [/\bExpy\b\.?/gi, 'Expressway'],
+  [/\bInd\b\.?/gi, 'Industrial'],
+  [/\bGdns?\b\.?/gi, 'Gardens'],
+  [/\bEst\b\.?/gi, 'Estate'],
+  [/\bUpp\b\.?/gi, 'Upper'],
+  [/\bNth\b\.?/gi, 'North'],
+  [/\bSth\b\.?/gi, 'South'],
+  [/\bHts\b\.?/gi, 'Heights'],
+];
+
+function expandSingaporeAbbreviations(input: string): string {
+  let out = input;
+  for (const [pattern, replacement] of SG_ABBREV_RULES) {
+    out = out.replace(pattern, replacement);
+  }
+  return out.replace(/\s{2,}/g, ' ').trim();
+}
+
+function buildSingaporeAddressVariants(input: string): {
+  postalCodes: string[];
+  textVariants: string[];
+} {
+  const trimmed = input.trim();
+  const postalCodes: string[] = [];
+  const postalMatches = trimmed.match(/\b\d{6}\b/g);
+  if (postalMatches) {
+    for (const code of postalMatches) {
+      if (!postalCodes.includes(code)) postalCodes.push(code);
+    }
+  }
+
+  // Remove unit numbers (e.g. #04-123) and trailing S(602287) / Singapore 602287
+  const withoutUnit = trimmed
+    .replace(/#\s*\d{1,3}\s*-\s*\d{1,5}[A-Za-z]?/g, ' ')
+    .replace(/\b(?:unit|level|lvl)\s*[A-Za-z0-9-]+/gi, ' ')
+    .replace(/\bS\s*\(?\d{6}\)?/gi, ' ')
+    .replace(/,?\s*singapore\b.*$/gi, ' ')
+    .replace(/[.,]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  // Strip leading "Blk", "Block", "Tower", "Bldg"
+  const withoutBlk = withoutUnit
+    .replace(/^(?:blk|block|bldg|building)\s*\.?\s*/i, '')
+    .trim();
+
+  const expandedFull = expandSingaporeAbbreviations(withoutUnit);
+  const expandedNoBlk = expandSingaporeAbbreviations(withoutBlk);
+
+  const candidates = [
+    expandedNoBlk,
+    withoutBlk,
+    expandedFull,
+    withoutUnit,
+    trimmed,
   ];
 
-  for (const qs of queries) {
+  const textVariants: string[] = [];
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    const clean = c.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      textVariants.push(clean);
+    }
+  }
+
+  return { postalCodes, textVariants };
+}
+
+async function geocodeWithNominatim(input: string): Promise<GeocodeResult> {
+  const isExactPostal = POSTAL_REGEX.test(input);
+  const { postalCodes, textVariants } = buildSingaporeAddressVariants(input);
+
+  const queryUrls: string[] = [];
+
+  if (isExactPostal) {
+    queryUrls.push(
+      `postalcode=${encodeURIComponent(input)}&countrycodes=sg&format=json&addressdetails=1&limit=1`,
+      `q=${encodeURIComponent(`Singapore ${input}`)}&countrycodes=sg&format=json&addressdetails=1&limit=1`
+    );
+  } else {
+    // Try normalized street/block variants first (e.g. "287B Jurong East Street 21")
+    for (const v of textVariants) {
+      queryUrls.push(
+        `q=${encodeURIComponent(v)}&countrycodes=sg&format=json&addressdetails=1&limit=1`
+      );
+    }
+    // If the user pasted an address containing a 6-digit Singapore postal code, try that too
+    for (const code of postalCodes) {
+      queryUrls.push(
+        `postalcode=${encodeURIComponent(code)}&countrycodes=sg&format=json&addressdetails=1&limit=1`
+      );
+    }
+  }
+
+  for (let i = 0; i < queryUrls.length; i++) {
+    const qs = queryUrls[i];
     try {
       const resp = await fetch(`https://nominatim.openstreetmap.org/search?${qs}`, {
         headers: {
@@ -169,30 +295,42 @@ async function geocodeWithNominatim(code: string): Promise<GeocodeResult> {
         lat?: string;
         lon?: string;
         display_name?: string;
+        address?: { postcode?: string };
       }>;
       const best = list?.[0];
       if (!best?.lat || !best?.lon) continue;
       const lat = Number(best.lat);
       const lng = Number(best.lon);
       if (Number.isFinite(lat) && Number.isFinite(lng) && isWithinSingapore(lat, lng)) {
+        const extractedPostal =
+          best.address?.postcode && POSTAL_REGEX.test(best.address.postcode)
+            ? best.address.postcode
+            : postalCodes[0] || '';
         return {
-          postalCode: code,
+          query: input,
+          postalCode: extractedPostal,
           found: true,
           lat,
           lng,
-          formattedAddress: best.display_name ?? `Singapore ${code}`,
+          formattedAddress: best.display_name ?? input,
           source: 'nominatim',
         };
       }
+      if (i < queryUrls.length - 1) {
+        await sleep(100);
+      }
     } catch {
-      // Try next fallback query
+      // Try next fallback variant
     }
   }
 
   return {
-    postalCode: code,
+    query: input,
+    postalCode: isExactPostal ? input : '',
     found: false,
-    error: 'Postal code not found in Singapore',
+    error: isExactPostal
+      ? 'Postal code not found in Singapore'
+      : 'Address not found in Singapore',
   };
 }
 
@@ -224,32 +362,40 @@ async function startServer() {
   app.use(express.json({ limit: '1mb' }));
 
   app.post('/api/geocode', async (req: Request, res: Response) => {
-    const rawCodes = req.body?.postalCodes;
-    if (!Array.isArray(rawCodes) || rawCodes.length === 0 || rawCodes.length > 25) {
-      res.status(400).json({ error: 'Provide between 1 and 25 postal codes.' });
+    const rawInputs = Array.isArray(req.body?.queries)
+      ? req.body.queries
+      : req.body?.postalCodes;
+
+    if (!Array.isArray(rawInputs) || rawInputs.length === 0 || rawInputs.length > 100) {
+      res.status(400).json({ error: 'Provide between 1 and 100 postal codes or addresses.' });
       return;
     }
 
-    const uniqueCodes: string[] = [];
+    const uniqueInputs: string[] = [];
     const seen = new Set<string>();
-    for (const item of rawCodes) {
-      if (typeof item !== 'string' || !POSTAL_REGEX.test(item.trim())) {
-        res.status(400).json({ error: `Invalid Singapore postal code: ${String(item)}` });
-        return;
+    for (const item of rawInputs) {
+      if (typeof item !== 'string') continue;
+      const trimmed = item.trim();
+      if (!trimmed || trimmed.length > 160) continue;
+      const norm = trimmed.toLowerCase();
+      if (!seen.has(norm)) {
+        seen.add(norm);
+        uniqueInputs.push(trimmed);
       }
-      const code = item.trim();
-      if (!seen.has(code)) {
-        seen.add(code);
-        uniqueCodes.push(code);
-      }
+    }
+
+    if (uniqueInputs.length === 0) {
+      res.status(400).json({ error: 'No valid postal codes or addresses provided.' });
+      return;
     }
 
     const oneMapToken = await getOneMapToken();
     const results: GeocodeResult[] = [];
 
-    for (let i = 0; i < uniqueCodes.length; i++) {
-      const code = uniqueCodes[i];
-      const cached = geocodeCache.get(code);
+    for (let i = 0; i < uniqueInputs.length; i++) {
+      const input = uniqueInputs[i];
+      const cacheKey = input.toLowerCase();
+      const cached = geocodeCache.get(cacheKey);
       if (cached && cached.found) {
         results.push(cached);
         continue;
@@ -257,18 +403,17 @@ async function startServer() {
 
       let resolved: GeocodeResult | null = null;
       if (oneMapToken) {
-        resolved = await geocodeWithOneMap(code, oneMapToken);
+        resolved = await geocodeWithOneMap(input, oneMapToken);
       }
       if (!resolved) {
-        resolved = await geocodeWithNominatim(code);
-        // Gentle pacing when making multiple live Nominatim requests
-        if (i < uniqueCodes.length - 1) {
+        resolved = await geocodeWithNominatim(input);
+        if (i < uniqueInputs.length - 1) {
           await sleep(180);
         }
       }
 
       if (resolved.found) {
-        geocodeCache.set(code, resolved);
+        geocodeCache.set(cacheKey, resolved);
       }
       results.push(resolved);
     }
@@ -283,8 +428,8 @@ async function startServer() {
     const points = req.body?.points;
     const travelMode = req.body?.travelMode as TravelMode;
 
-    if (!Array.isArray(points) || points.length < 2 || points.length > 25) {
-      res.status(400).json({ error: 'Provide between 2 and 25 points.' });
+    if (!Array.isArray(points) || points.length < 2 || points.length > 100) {
+      res.status(400).json({ error: 'Provide between 2 and 100 points.' });
       return;
     }
     if (!points.every(isValidLatLng)) {
@@ -351,8 +496,8 @@ async function startServer() {
     const tripType = req.body?.tripType as 'round_trip' | 'free_end' | 'fixed_end';
     const optimize = Boolean(req.body?.optimize);
 
-    if (!Array.isArray(points) || points.length < 2 || points.length > 25) {
-      res.status(400).json({ error: 'Provide between 2 and 25 points.' });
+    if (!Array.isArray(points) || points.length < 2 || points.length > 100) {
+      res.status(400).json({ error: 'Provide between 2 and 100 points.' });
       return;
     }
     if (!points.every(isValidLatLng)) {
@@ -880,8 +1025,8 @@ async function startServer() {
     const rawRadius = Number(req.body?.radiusMeters ?? 500);
     const radius = Math.max(150, Math.min(1500, Number.isFinite(rawRadius) ? Math.round(rawRadius) : 500));
 
-    if (!Array.isArray(rawPoints) || rawPoints.length === 0 || rawPoints.length > 25) {
-      res.status(400).json({ error: 'Provide between 1 and 25 stops.' });
+    if (!Array.isArray(rawPoints) || rawPoints.length === 0 || rawPoints.length > 100) {
+      res.status(400).json({ error: 'Provide between 1 and 100 stops.' });
       return;
     }
 

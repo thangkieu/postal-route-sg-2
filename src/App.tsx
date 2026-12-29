@@ -1,35 +1,24 @@
-import { useCallback, useEffect, useState } from 'react';
-import { Loader2, Route } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  DistanceMatrixData,
+  ClusterItem,
   OptimizedRouteData,
   PostalStop,
   RouteLegSummary,
   RouteTripType,
-  SAMPLE_POSTAL_CODES,
-  SavedRouteBatch,
+  SavedCluster,
   TravelModeKey,
   UnmatchedPostalCode,
-  WorkspaceView,
 } from './types';
-import {
-  buildCostMatrixFromStops,
-  buildFallbackLegs,
-  buildStraightLineMatrix,
-  computeSequenceDistanceMeters,
-  parseSingaporePostalCodes,
-  solveTspOrder,
-} from './lib/geo';
-import { PlannerSidebar } from './components/PlannerSidebar';
+import { buildFallbackLegs, haversineDistanceMeters, solveTspOrder } from './lib/geo';
+import { PostalInputControl } from './components/PostalInputControl';
+import { ClusterTray } from './components/ClusterTray';
 import { RouteMap } from './components/RouteMap';
-import { StopsTableView } from './components/StopsTableView';
-import { SavedBatchesView } from './components/SavedBatchesView';
 
-const SAVED_STORAGE_KEY = 'postalroute_sg_saved_batches_v1';
+const SAVED_CLUSTERS_KEY = 'postalroute_sg_saved_clusters_v2';
 
-function loadSavedBatches(): SavedRouteBatch[] {
+function loadSavedClusters(): SavedCluster[] {
   try {
-    const raw = localStorage.getItem(SAVED_STORAGE_KEY);
+    const raw = localStorage.getItem(SAVED_CLUSTERS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -39,208 +28,79 @@ function loadSavedBatches(): SavedRouteBatch[] {
 }
 
 export default function App() {
-  const [activeView, setActiveView] = useState<WorkspaceView>('planner');
-
-  const [rawInput, setRawInput] = useState<string>(SAMPLE_POSTAL_CODES.join('\n'));
+  const [entries, setEntries] = useState<string[]>([]);
   const [stops, setStops] = useState<PostalStop[]>([]);
-  const [orderedStopIds, setOrderedStopIds] = useState<string[]>([]);
   const [unmatched, setUnmatched] = useState<UnmatchedPostalCode[]>([]);
 
-  const [travelMode, setTravelMode] = useState<TravelModeKey>('DRIVE');
-  const [tripType, setTripType] = useState<RouteTripType>('round_trip');
+  const [clusterItems, setClusterItems] = useState<ClusterItem[]>([]);
+  const [orderedClusterIds, setOrderedClusterIds] = useState<string[]>([]);
   const [route, setRoute] = useState<OptimizedRouteData | null>(null);
 
-  const [matrix, setMatrix] = useState<DistanceMatrixData | null>(null);
+  const [travelMode, setTravelMode] = useState<TravelModeKey>('DRIVE');
+  const [tripType, setTripType] = useState<RouteTripType>('free_end');
 
   const [geocoding, setGeocoding] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
-  const [routeError, setRouteError] = useState<string | null>(null);
 
-  const [selectedStopId, setSelectedStopId] = useState<string | null>(null);
-  const [hoveredStopId, setHoveredStopId] = useState<string | null>(null);
+  const [savedClusters, setSavedClusters] = useState<SavedCluster[]>(() =>
+    loadSavedClusters()
+  );
+  const [notice, setNotice] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{
+    lat: number;
+    lng: number;
+    seq: number;
+  } | null>(null);
+  const [fitRequestSeq, setFitRequestSeq] = useState(0);
 
-  const [savedBatches, setSavedBatches] = useState<SavedRouteBatch[]>(() => loadSavedBatches());
-  const [statusNotice, setStatusNotice] = useState<string | null>(null);
+  const routeReqIdRef = useRef(0);
 
   useEffect(() => {
     try {
-      localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedBatches));
+      localStorage.setItem(SAVED_CLUSTERS_KEY, JSON.stringify(savedClusters));
     } catch {
       // Ignore storage quota issues
     }
-  }, [savedBatches]);
+  }, [savedClusters]);
 
-  const showNotice = (msg: string) => {
-    setStatusNotice(msg);
+  const showNotice = useCallback((msg: string) => {
+    setNotice(msg);
     window.setTimeout(() => {
-      setStatusNotice((curr) => (curr === msg ? null : curr));
-    }, 2400);
-  };
+      setNotice((curr) => (curr === msg ? null : curr));
+    }, 2200);
+  }, []);
 
-  const geocodePostalCodes = useCallback(
-    async (codes: string[]): Promise<{
-      found: PostalStop[];
-      missing: UnmatchedPostalCode[];
-    }> => {
-      try {
-        const resp = await fetch('/api/geocode', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ postalCodes: codes }),
-        });
-
-        if (!resp.ok) {
-          return {
-            found: [],
-            missing: codes.map((postalCode) => ({
-              postalCode,
-              reason: 'Geocoding service error',
-            })),
-          };
-        }
-
-        const data = (await resp.json()) as {
-          results?: Array<{
-            postalCode: string;
-            found: boolean;
-            lat?: number;
-            lng?: number;
-            formattedAddress?: string;
-            source?: 'onemap' | 'nominatim';
-            error?: string;
-          }>;
-        };
-
-        const found: PostalStop[] = [];
-        const missing: UnmatchedPostalCode[] = [];
-
-        for (const item of data.results ?? []) {
-          if (item.found && item.lat != null && item.lng != null) {
-            found.push({
-              id: item.postalCode,
-              postalCode: item.postalCode,
-              lat: item.lat,
-              lng: item.lng,
-              formattedAddress: item.formattedAddress ?? `Singapore ${item.postalCode}`,
-              geocodeSource: item.source,
-            });
-          } else {
-            missing.push({
-              postalCode: item.postalCode,
-              reason: item.error ?? 'Not found',
-            });
-          }
-        }
-
-        return { found, missing };
-      } catch {
-        return {
-          found: [],
-          missing: codes.map((postalCode) => ({
-            postalCode,
-            reason: 'Network error',
-          })),
-        };
-      }
-    },
-    []
-  );
-
-  const computeMatrix = useCallback(
+  const calculateClusterPath = useCallback(
     async (
-      targetStops: PostalStop[],
-      mode: TravelModeKey
-    ): Promise<DistanceMatrixData | null> => {
-      if (targetStops.length < 2) {
-        setMatrix(null);
-        return null;
-      }
-
-      try {
-        const resp = await fetch('/api/route-matrix', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            points: targetStops.map((s) => ({ lat: s.lat, lng: s.lng })),
-            travelMode: mode,
-          }),
-        });
-
-        if (resp.ok) {
-          const data = (await resp.json()) as {
-            available?: boolean;
-            distances?: (number | null)[][];
-            durations?: (number | null)[][];
-          };
-          if (data.available && data.distances && data.durations) {
-            const roadMatrix: DistanceMatrixData = {
-              stopIds: targetStops.map((s) => s.id),
-              distances: data.distances,
-              durations: data.durations,
-              source: 'road',
-            };
-            setMatrix(roadMatrix);
-            return roadMatrix;
-          }
-        }
-
-        const straight = buildStraightLineMatrix(targetStops);
-        setMatrix(straight);
-        return straight;
-      } catch {
-        const straight = buildStraightLineMatrix(targetStops);
-        setMatrix(straight);
-        return straight;
-      }
-    },
-    []
-  );
-
-  const computeOptimizedRoute = useCallback(
-    async (
-      targetStops: PostalStop[],
+      items: ClusterItem[],
       mode: TravelModeKey,
-      trip: RouteTripType,
-      matrixData: DistanceMatrixData | null
+      trip: RouteTripType
     ) => {
-      if (targetStops.length < 2) {
+      if (items.length < 2) {
+        routeReqIdRef.current += 1;
         setRoute(null);
-        setOrderedStopIds(targetStops.map((s) => s.id));
-        setRouteError(null);
+        setOrderedClusterIds(items.map((i) => i.id));
+        setOptimizing(false);
         return;
       }
 
+      const reqId = ++routeReqIdRef.current;
       setOptimizing(true);
-      setRouteError(null);
-
       const returnsToStart = trip === 'round_trip';
-      const baselineDistanceMeters = computeSequenceDistanceMeters(
-        targetStops,
-        returnsToStart,
-        matrixData
-      );
 
       try {
-        let orderedCandidate = targetStops;
-        let serverOptimize = trip !== 'fixed_end';
-
-        if (trip === 'fixed_end' && targetStops.length >= 4) {
-          const costMatrix = buildCostMatrixFromStops(targetStops, matrixData);
-          const seqIndices = solveTspOrder(costMatrix, 'fixed_end');
-          orderedCandidate = seqIndices.map((i) => targetStops[i]);
-          serverOptimize = false;
-        }
-
         const resp = await fetch('/api/optimize-route', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            points: orderedCandidate.map((s) => ({ lat: s.lat, lng: s.lng })),
+            points: items.map((i) => ({ lat: i.lat, lng: i.lng })),
             travelMode: mode,
             tripType: trip,
-            optimize: serverOptimize,
+            optimize: true,
           }),
         });
+
+        if (reqId !== routeReqIdRef.current) return;
 
         if (resp.ok) {
           const data = (await resp.json()) as {
@@ -254,29 +114,29 @@ export default function App() {
           };
 
           if (data.available && Array.isArray(data.pathCoords)) {
-            const finalStops =
+            const finalItems =
               Array.isArray(data.orderIndices) &&
-              data.orderIndices.length === orderedCandidate.length
-                ? data.orderIndices.map((idx) => orderedCandidate[idx])
-                : orderedCandidate;
+              data.orderIndices.length === items.length
+                ? data.orderIndices.map((idx) => items[idx])
+                : items;
 
             const legs: RouteLegSummary[] = (data.legs ?? []).map((leg, i) => ({
-              fromId: finalStops[i]?.id ?? '',
+              fromId: finalItems[i]?.id ?? '',
               toId:
-                returnsToStart && i === finalStops.length - 1
-                  ? finalStops[0].id
-                  : finalStops[i + 1]?.id ?? '',
+                returnsToStart && i === finalItems.length - 1
+                  ? finalItems[0].id
+                  : finalItems[i + 1]?.id ?? '',
               distanceMeters: leg.distanceMeters,
               durationMillis: leg.durationMillis,
             }));
 
-            setOrderedStopIds(finalStops.map((s) => s.id));
+            setOrderedClusterIds(finalItems.map((i) => i.id));
             setRoute({
-              orderedStopIds: finalStops.map((s) => s.id),
+              orderedStopIds: finalItems.map((i) => i.id),
               returnsToStart,
               totalDistanceMeters: data.distanceMeters ?? 0,
               totalDurationMillis: data.durationMillis ?? 0,
-              baselineDistanceMeters,
+              baselineDistanceMeters: null,
               pathCoords: data.pathCoords,
               legs,
               source: data.source ?? 'osrm_route',
@@ -287,22 +147,32 @@ export default function App() {
           }
         }
 
-        const costMatrix = buildCostMatrixFromStops(targetStops, matrixData);
-        const seqIndices = solveTspOrder(costMatrix, trip);
-        const orderedStops = seqIndices.map((i) => targetStops[i]);
-        const fallbackLegs = buildFallbackLegs(orderedStops, returnsToStart, mode);
-        const pathCoords: [number, number][] = orderedStops.map((s) => [s.lat, s.lng]);
-        if (returnsToStart && orderedStops.length >= 2) {
-          pathCoords.push([orderedStops[0].lat, orderedStops[0].lng]);
+        // Geodesic fallback if OSRM is temporarily unreachable
+        const costMatrix = items.map((a, i) =>
+          items.map((b, j) => (i === j ? 0 : haversineDistanceMeters(a, b)))
+        );
+        const seq = solveTspOrder(costMatrix, trip);
+        const ordered = seq.map((idx) => items[idx]);
+        const asStops: PostalStop[] = ordered.map((it) => ({
+          id: it.id,
+          postalCode: it.label,
+          lat: it.lat,
+          lng: it.lng,
+          formattedAddress: it.subtitle || it.label,
+        }));
+        const fallbackLegs = buildFallbackLegs(asStops, returnsToStart, mode);
+        const pathCoords: [number, number][] = ordered.map((i) => [i.lat, i.lng]);
+        if (returnsToStart && ordered.length >= 2) {
+          pathCoords.push([ordered[0].lat, ordered[0].lng]);
         }
 
-        setOrderedStopIds(orderedStops.map((s) => s.id));
+        setOrderedClusterIds(ordered.map((i) => i.id));
         setRoute({
-          orderedStopIds: orderedStops.map((s) => s.id),
+          orderedStopIds: ordered.map((i) => i.id),
           returnsToStart,
           totalDistanceMeters: fallbackLegs.reduce((acc, l) => acc + l.distanceMeters, 0),
           totalDurationMillis: fallbackLegs.reduce((acc, l) => acc + l.durationMillis, 0),
-          baselineDistanceMeters,
+          baselineDistanceMeters: null,
           pathCoords,
           legs: fallbackLegs,
           source: 'straight_fallback',
@@ -310,311 +180,291 @@ export default function App() {
           tripType: trip,
         });
       } catch {
-        setRouteError('Unable to reach routing service. Please try again.');
+        if (reqId !== routeReqIdRef.current) return;
+        showNotice('Could not calculate path');
       } finally {
-        setOptimizing(false);
-      }
-    },
-    []
-  );
-
-  const runPlotAndOptimize = useCallback(
-    async (
-      codes: string[],
-      mode: TravelModeKey = travelMode,
-      trip: RouteTripType = tripType
-    ): Promise<boolean> => {
-      if (codes.length === 0) return false;
-      setGeocoding(true);
-      setRouteError(null);
-      setSelectedStopId(null);
-
-      try {
-        const { found, missing } = await geocodePostalCodes(codes);
-        setStops(found);
-        setUnmatched(missing);
-        setOrderedStopIds(found.map((s) => s.id));
-
-        if (found.length >= 2) {
-          const matrixData = await computeMatrix(found, mode);
-          await computeOptimizedRoute(found, mode, trip, matrixData);
-        } else {
-          setMatrix(null);
-          setRoute(null);
+        if (reqId === routeReqIdRef.current) {
+          setOptimizing(false);
         }
-        return found.length > 0;
-      } finally {
-        setGeocoding(false);
       }
     },
-    [
-      travelMode,
-      tripType,
-      geocodePostalCodes,
-      computeMatrix,
-      computeOptimizedRoute,
-    ]
+    [showNotice]
   );
 
-  const handlePlotPins = async (): Promise<boolean> => {
-    const { validCodes } = parseSingaporePostalCodes(rawInput);
-    if (validCodes.length === 0) return false;
-    return runPlotAndOptimize(validCodes);
-  };
+  // Plot postal codes / addresses ONLY (no automatic route calculation)
+  const handlePlot = async (entriesToPlot: string[]): Promise<boolean> => {
+    const cleaned = entriesToPlot.map((e) => e.trim()).filter(Boolean).slice(0, 100);
+    if (cleaned.length === 0) return false;
 
-  const handleOptimizeAction = () => {
-    if (stops.length >= 2) {
-      setActiveView('planner');
-      void computeOptimizedRoute(stops, travelMode, tripType, matrix);
-    } else {
-      setActiveView('planner');
-      void handlePlotPins();
+    setGeocoding(true);
+    try {
+      const resp = await fetch('/api/geocode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ queries: cleaned }),
+      });
+
+      if (!resp.ok) {
+        showNotice('Could not look up locations');
+        return false;
+      }
+
+      const data = (await resp.json()) as {
+        results?: Array<{
+          query?: string;
+          postalCode: string;
+          found: boolean;
+          lat?: number;
+          lng?: number;
+          formattedAddress?: string;
+          source?: 'onemap' | 'nominatim';
+          error?: string;
+        }>;
+      };
+
+      const found: PostalStop[] = [];
+      const missing: UnmatchedPostalCode[] = [];
+
+      for (const item of data.results ?? []) {
+        const displayKey = item.postalCode || item.query || '';
+        if (item.found && item.lat != null && item.lng != null) {
+          const stopId = item.postalCode
+            ? item.postalCode
+            : (item.query || `${item.lat},${item.lng}`).toLowerCase();
+          if (!found.some((f) => f.id === stopId)) {
+            found.push({
+              id: stopId,
+              postalCode: item.postalCode || item.query || '',
+              query: item.query,
+              lat: item.lat,
+              lng: item.lng,
+              formattedAddress: item.formattedAddress ?? item.query ?? displayKey,
+              geocodeSource: item.source,
+            });
+          }
+        } else {
+          missing.push({
+            postalCode: item.query || item.postalCode,
+            reason: item.error ?? 'Not found',
+          });
+        }
+      }
+
+      setStops(found);
+      setUnmatched(missing);
+      // Clear any previous cluster route only if user re-plots from scratch? Keep non-matching out:
+      const validIds = new Set(found.map((f) => `postal:${f.id}`));
+      setClusterItems((prev) => {
+        const kept = prev.filter((c) => c.kind !== 'postal' || validIds.has(c.id));
+        if (kept.length !== prev.length) {
+          void calculateClusterPath(kept, travelMode, tripType);
+        }
+        return kept;
+      });
+
+      if (found.length > 0) {
+        setFitRequestSeq((s) => s + 1);
+      }
+      return found.length > 0;
+    } catch {
+      showNotice('Network error while plotting');
+      return false;
+    } finally {
+      setGeocoding(false);
     }
   };
 
-  const handleLoadSample = () => {
-    setRawInput(SAMPLE_POSTAL_CODES.join('\n'));
-    setActiveView('planner');
-    void runPlotAndOptimize([...SAMPLE_POSTAL_CODES]);
+  const handleClearAll = () => {
+    setEntries([]);
+    setStops([]);
+    setUnmatched([]);
+    setClusterItems([]);
+    setOrderedClusterIds([]);
+    setRoute(null);
   };
 
-  const handleClearAll = () => {
-    setRawInput('');
-    setStops([]);
-    setOrderedStopIds([]);
-    setUnmatched([]);
+  const handleToggleClusterItem = (item: ClusterItem) => {
+    setClusterItems((prev) => {
+      const exists = prev.some((p) => p.id === item.id);
+      const next = exists
+        ? prev.filter((p) => p.id !== item.id)
+        : [...prev, item];
+      if (next.length > 100) {
+        showNotice('Cluster limit is 100 items');
+        return prev;
+      }
+      showNotice(exists ? `Removed ${item.label}` : `Added ${item.label}`);
+      void calculateClusterPath(next, travelMode, tripType);
+      return next;
+    });
+  };
+
+  const handleRemoveClusterItem = (id: string) => {
+    setClusterItems((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      void calculateClusterPath(next, travelMode, tripType);
+      return next;
+    });
+  };
+
+  const handleSetClusterStart = (id: string) => {
+    setClusterItems((prev) => {
+      const idx = prev.findIndex((p) => p.id === id);
+      if (idx <= 0) return prev;
+      const next = [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+      void calculateClusterPath(next, travelMode, tripType);
+      return next;
+    });
+  };
+
+  const handleClearCluster = () => {
+    routeReqIdRef.current += 1;
+    setClusterItems([]);
+    setOrderedClusterIds([]);
     setRoute(null);
-    setMatrix(null);
-    setSelectedStopId(null);
-    setRouteError(null);
+    setOptimizing(false);
   };
 
   const handleChangeTravelMode = (nextMode: TravelModeKey) => {
     setTravelMode(nextMode);
-    if (stops.length >= 2) {
-      void (async () => {
-        const m = await computeMatrix(stops, nextMode);
-        await computeOptimizedRoute(stops, nextMode, tripType, m);
-      })();
+    if (clusterItems.length >= 2) {
+      void calculateClusterPath(clusterItems, nextMode, tripType);
     }
   };
 
   const handleChangeTripType = (nextTrip: RouteTripType) => {
     setTripType(nextTrip);
-    if (stops.length >= 2) {
-      void computeOptimizedRoute(stops, travelMode, nextTrip, matrix);
+    if (clusterItems.length >= 2) {
+      void calculateClusterPath(clusterItems, travelMode, nextTrip);
     }
   };
 
-  const handleSetStartStop = (stopId: string) => {
-    const idx = stops.findIndex((s) => s.id === stopId);
-    if (idx <= 0) return;
-    const nextStops = [stops[idx], ...stops.slice(0, idx), ...stops.slice(idx + 1)];
-    setStops(nextStops);
-    setRawInput(nextStops.map((s) => s.postalCode).join('\n'));
-    setSelectedStopId(stopId);
-    if (nextStops.length >= 2) {
-      void computeOptimizedRoute(nextStops, travelMode, tripType, matrix);
-    }
-  };
+  const handleSaveCluster = (name: string) => {
+    if (clusterItems.length === 0) return;
+    const byId: Record<string, ClusterItem> = {};
+    for (const it of clusterItems) byId[it.id] = it;
+    const ordered = (
+      orderedClusterIds.length > 0
+        ? orderedClusterIds
+        : clusterItems.map((i) => i.id)
+    )
+      .map((id) => byId[id])
+      .filter((i): i is ClusterItem => Boolean(i));
 
-  const handleRemoveStop = (stopId: string) => {
-    const nextStops = stops.filter((s) => s.id !== stopId);
-    setStops(nextStops);
-    setRawInput(nextStops.map((s) => s.postalCode).join('\n'));
-    if (selectedStopId === stopId) setSelectedStopId(null);
-    if (nextStops.length >= 2) {
-      void (async () => {
-        const m = await computeMatrix(nextStops, travelMode);
-        await computeOptimizedRoute(nextStops, travelMode, tripType, m);
-      })();
-    } else {
-      setOrderedStopIds(nextStops.map((s) => s.id));
-      setMatrix(null);
-      setRoute(null);
-    }
-  };
-
-  const handleSaveBatch = (name: string) => {
-    const codes =
-      stops.length > 0
-        ? stops.map((s) => s.postalCode)
-        : parseSingaporePostalCodes(rawInput).validCodes;
-    if (codes.length === 0) return;
-    const entry: SavedRouteBatch = {
+    const entry: SavedCluster = {
       id: `${Date.now()}`,
       name,
-      postalCodes: codes,
+      items: ordered,
       savedAt: Date.now(),
       travelMode,
       tripType,
     };
-    setSavedBatches((prev) => [entry, ...prev].slice(0, 20));
-    showNotice('Route saved');
+    setSavedClusters((prev) => [entry, ...prev].slice(0, 30));
+    showNotice('List saved');
   };
 
-  const handleQuickSave = () => {
-    const codes = stops.map((s) => s.postalCode);
-    if (codes.length === 0) return;
-    handleSaveBatch(`SG Run · ${codes.length} stops (${codes[0]})`);
+  const handleLoadSavedCluster = (cluster: SavedCluster) => {
+    setTravelMode(cluster.travelMode);
+    setTripType(cluster.tripType);
+    setClusterItems(cluster.items);
+    const postalEntries = cluster.items
+      .filter((i) => i.kind === 'postal')
+      .map((i) => i.label);
+    if (postalEntries.length > 0) {
+      setEntries(postalEntries);
+      setStops(
+        cluster.items
+          .filter((i) => i.kind === 'postal')
+          .map((i) => ({
+            id: i.id.replace(/^postal:/, ''),
+            postalCode: i.label,
+            query: i.label,
+            lat: i.lat,
+            lng: i.lng,
+            formattedAddress: i.subtitle || i.label,
+          }))
+      );
+    }
+    void calculateClusterPath(cluster.items, cluster.travelMode, cluster.tripType);
+    setFitRequestSeq((s) => s + 1);
+    showNotice(`Loaded ${cluster.name}`);
   };
 
-  const handleLoadBatch = (batch: SavedRouteBatch) => {
-    setRawInput(batch.postalCodes.join('\n'));
-    setTravelMode(batch.travelMode);
-    setTripType(batch.tripType);
-    setActiveView('planner');
-    void runPlotAndOptimize(batch.postalCodes, batch.travelMode, batch.tripType);
+  const handleDeleteSavedCluster = (id: string) => {
+    setSavedClusters((prev) => prev.filter((c) => c.id !== id));
+    showNotice('Saved list deleted');
   };
-
-  const handleDeleteBatch = (id: string) => {
-    setSavedBatches((prev) => prev.filter((b) => b.id !== id));
-    showNotice('Saved route removed');
-  };
-
-  const currentPostalCodes =
-    stops.length > 0
-      ? stops.map((s) => s.postalCode)
-      : parseSingaporePostalCodes(rawInput).validCodes;
-
-  const navItems: ReadonlyArray<{ key: WorkspaceView; label: string }> = [
-    { key: 'planner', label: 'Map' },
-    { key: 'stops', label: stops.length > 0 ? `Stops (${stops.length})` : 'Stops' },
-    { key: 'saved', label: 'Saved' },
-  ];
 
   return (
-    <div className="h-screen flex flex-col bg-slate-50 text-slate-900 overflow-hidden">
-      {/* Clean 3-zone top bar */}
-      <header className="flex items-center justify-between gap-6 px-4 sm:px-6 h-13 bg-white border-b border-slate-200 shrink-0">
-        <a
-          href="#map"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveView('planner');
-          }}
-          className="text-sm sm:text-[15px] font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
-        >
-          PostalRoute SG
-        </a>
+    <div className="fixed inset-0 h-dvh w-screen overflow-hidden bg-slate-100">
+      <RouteMap
+        stops={stops}
+        clusterItems={clusterItems}
+        orderedClusterIds={orderedClusterIds}
+        route={route}
+        focusRequest={focusRequest}
+        fitRequestSeq={fitRequestSeq}
+        onToggleClusterItem={handleToggleClusterItem}
+        onSetClusterStart={handleSetClusterStart}
+      />
 
-        <nav className="flex items-center gap-5 sm:gap-7 text-xs sm:text-sm font-medium h-full">
-          {navItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              onClick={() => setActiveView(item.key)}
-              className={`h-full inline-flex items-center border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
-                activeView === item.key
-                  ? 'border-teal-700 text-slate-900'
-                  : 'border-transparent text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
+      <PostalInputControl
+        entries={entries}
+        onEntriesChange={setEntries}
+        stops={stops}
+        clusterItems={clusterItems}
+        unmatched={unmatched}
+        geocoding={geocoding}
+        onPlot={handlePlot}
+        onClearAll={handleClearAll}
+        onFocusStop={(stop) =>
+          setFocusRequest({ lat: stop.lat, lng: stop.lng, seq: Date.now() })
+        }
+        onToggleStopInCluster={(stop) => {
+          const isPostalSix = /^\d{6}$/.test(stop.postalCode);
+          handleToggleClusterItem({
+            id: `postal:${stop.id}`,
+            kind: 'postal',
+            label: isPostalSix ? stop.postalCode : stop.query || stop.formattedAddress,
+            subtitle: stop.formattedAddress,
+            lat: stop.lat,
+            lng: stop.lng,
+          });
+        }}
+        savedClusters={savedClusters}
+        onLoadSavedCluster={handleLoadSavedCluster}
+        onDeleteSavedCluster={handleDeleteSavedCluster}
+      />
 
-        <div className="flex items-center shrink-0">
-          <button
-            type="button"
-            onClick={handleOptimizeAction}
-            disabled={geocoding || optimizing}
-            className="inline-flex items-center gap-1.5 px-3 sm:px-4 py-1.5 text-xs font-semibold text-white bg-teal-700 rounded-md hover:bg-teal-800 disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            {optimizing || geocoding ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Route className="w-3.5 h-3.5" />
-            )}
-            <span className="hidden sm:inline">Optimize</span>
-            <span className="sm:hidden">Route</span>
-          </button>
+      {stops.length > 0 && clusterItems.length === 0 && (
+        <div className="pointer-events-none pr-pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-[450] px-4 py-2 rounded-2xl bg-white/88 backdrop-blur-xl ring-1 ring-slate-900/8 shadow-[0_12px_30px_-8px_rgba(15,23,42,0.18)] text-xs font-medium text-slate-700 whitespace-nowrap max-w-[calc(100vw-28px)] truncate">
+          Tap any pin, MRT, or bus stop to build a cluster
         </div>
-      </header>
+      )}
 
-      {/* Main Workspace */}
-      <main className="relative flex-1 min-h-0 flex flex-col lg:flex-row overflow-y-auto lg:overflow-hidden">
-        {activeView === 'planner' && (
-          <>
-            <PlannerSidebar
-              rawInput={rawInput}
-              onRawInputChange={setRawInput}
-              stops={stops}
-              orderedStopIds={orderedStopIds}
-              unmatched={unmatched}
-              route={route}
-              geocoding={geocoding}
-              optimizing={optimizing}
-              routeError={routeError}
-              travelMode={travelMode}
-              tripType={tripType}
-              selectedStopId={selectedStopId}
-              onPlotPins={handlePlotPins}
-              onLoadSample={handleLoadSample}
-              onClearAll={handleClearAll}
-              onChangeTravelMode={handleChangeTravelMode}
-              onChangeTripType={handleChangeTripType}
-              onSelectStop={setSelectedStopId}
-              onHoverStop={setHoveredStopId}
-              onSetStartStop={handleSetStartStop}
-              onRemoveStop={handleRemoveStop}
-              onQuickSave={handleQuickSave}
-            />
+      <ClusterTray
+        items={clusterItems}
+        orderedIds={orderedClusterIds}
+        route={route}
+        optimizing={optimizing}
+        travelMode={travelMode}
+        tripType={tripType}
+        onChangeTravelMode={handleChangeTravelMode}
+        onChangeTripType={handleChangeTripType}
+        onSetStart={handleSetClusterStart}
+        onRemoveItem={handleRemoveClusterItem}
+        onClearCluster={handleClearCluster}
+        onSaveCluster={handleSaveCluster}
+        onFocusItem={(item) =>
+          setFocusRequest({ lat: item.lat, lng: item.lng, seq: Date.now() })
+        }
+      />
 
-            <div className="relative flex-1 min-w-0 min-h-[460px] lg:min-h-0 lg:h-full bg-slate-100">
-              <RouteMap
-                stops={stops}
-                orderedStopIds={orderedStopIds}
-                route={route}
-                matrix={matrix}
-                selectedStopId={selectedStopId}
-                hoveredStopId={hoveredStopId}
-                inspectedPair={null}
-                onSelectStop={setSelectedStopId}
-                onHoverStop={setHoveredStopId}
-                onSetStartStop={handleSetStartStop}
-              />
-            </div>
-          </>
-        )}
-
-        {activeView === 'stops' && (
-          <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50">
-            <StopsTableView
-              stops={stops}
-              orderedStopIds={orderedStopIds}
-              route={route}
-              matrix={matrix}
-              onFocusStopOnMap={(id) => {
-                setSelectedStopId(id);
-                setActiveView('planner');
-              }}
-              onSetStartStop={handleSetStartStop}
-              onRemoveStop={handleRemoveStop}
-              onGoToPlanner={() => setActiveView('planner')}
-            />
-          </div>
-        )}
-
-        {activeView === 'saved' && (
-          <div className="flex-1 min-h-0 overflow-y-auto bg-slate-50">
-            <SavedBatchesView
-              batches={savedBatches}
-              currentPostalCodes={currentPostalCodes}
-              onSaveCurrent={handleSaveBatch}
-              onLoadBatch={handleLoadBatch}
-              onDeleteBatch={handleDeleteBatch}
-            />
-          </div>
-        )}
-
-        {statusNotice && (
-          <div className="pointer-events-none fixed bottom-5 left-1/2 -translate-x-1/2 z-[1000] px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-medium shadow-md">
-            {statusNotice}
-          </div>
-        )}
-      </main>
+      {notice && (
+        <div className="pointer-events-none pr-pop-in fixed top-16 left-1/2 -translate-x-1/2 z-[1000] px-4 py-2 rounded-xl bg-slate-900/92 backdrop-blur-md text-white text-xs font-medium shadow-lg whitespace-nowrap">
+          {notice}
+        </div>
+      )}
     </div>
   );
 }
