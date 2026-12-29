@@ -5,7 +5,9 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  ClipboardPaste,
   CornerDownLeft,
+  HelpCircle,
   Loader2,
   MapPin,
   Pencil,
@@ -14,6 +16,11 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import {
+  extractLocationsFromText,
+  formatExtractionSummary,
+  shouldAutoExtractPaste,
+} from '../lib/extractLocations';
 import {
   ClusterItem,
   PostalStop,
@@ -36,6 +43,7 @@ interface PostalInputControlProps {
   savedClusters: SavedCluster[];
   onLoadSavedCluster: (cluster: SavedCluster) => void;
   onDeleteSavedCluster: (id: string) => void;
+  onOpenGuide: () => void;
 }
 
 export function PostalInputControl({
@@ -52,19 +60,35 @@ export function PostalInputControl({
   savedClusters,
   onLoadSavedCluster,
   onDeleteSavedCluster,
+  onOpenGuide,
 }: PostalInputControlProps) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [savedOpen, setSavedOpen] = useState(false);
   const [listExpanded, setListExpanded] = useState(false);
   const [draft, setDraft] = useState('');
+  const [inputMode, setInputMode] = useState<'single' | 'bulk'>('single');
+  const [bulkText, setBulkText] = useState('');
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
+  const bulkTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (panelOpen) {
-      window.setTimeout(() => draftInputRef.current?.focus(), 40);
-    }
-  }, [panelOpen]);
+    if (!panelOpen) return;
+    window.setTimeout(() => {
+      if (inputMode === 'bulk') {
+        bulkTextareaRef.current?.focus();
+      } else {
+        draftInputRef.current?.focus();
+      }
+    }, 40);
+  }, [panelOpen, inputMode]);
+
+  useEffect(() => {
+    if (!pasteNotice) return;
+    const t = window.setTimeout(() => setPasteNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [pasteNotice]);
 
   useEffect(() => {
     if (!savedOpen && !listExpanded) return;
@@ -88,14 +112,84 @@ export function PostalInputControl({
     };
   }, [savedOpen, listExpanded]);
 
-  const splitPastedEntries = (raw: string): string[] =>
-    raw
+  const applyExtractedText = (raw: string, switchToSingle = false) => {
+    const res = extractLocationsFromText(raw, entries, 100);
+    if (res.items.length > 0) {
+      onEntriesChange([...entries, ...res.items]);
+      setPasteNotice(`Added ${formatExtractionSummary(res)}`);
+      if (switchToSingle) {
+        setBulkText('');
+        setInputMode('single');
+      }
+    } else if (res.duplicateCount > 0) {
+      setPasteNotice(`No new locations (${formatExtractionSummary(res)})`);
+    } else {
+      setPasteNotice('No Singapore postal codes or addresses detected');
+    }
+    return res;
+  };
+
+  const handleDraftPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const text = e.clipboardData.getData('text');
+    if (!text || !shouldAutoExtractPaste(text)) return;
+    const res = extractLocationsFromText(text, entries, 100);
+    if (res.items.length > 0 || res.duplicateCount > 0) {
+      e.preventDefault();
+      if (res.items.length > 0) {
+        onEntriesChange([...entries, ...res.items]);
+        setDraft('');
+        setPasteNotice(`Added ${formatExtractionSummary(res)}`);
+      } else {
+        setPasteNotice(`Already added (${formatExtractionSummary(res)})`);
+      }
+    }
+  };
+
+  const handleClipboardButton = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) {
+        setPasteNotice('Clipboard is empty');
+        return;
+      }
+      if (inputMode === 'bulk') {
+        setBulkText((prev) => (prev.trim() ? `${prev.trim()}\n${text}` : text));
+      } else {
+        const res = extractLocationsFromText(text, entries, 100);
+        if (res.items.length > 0 || res.duplicateCount > 0) {
+          applyExtractedText(text, false);
+        } else {
+          commitDraft(text);
+        }
+      }
+    } catch {
+      setInputMode('bulk');
+      setPasteNotice('Press Ctrl+V / long-press to paste into the box');
+    }
+  };
+
+  const bulkPreview = bulkText.trim()
+    ? extractLocationsFromText(bulkText, entries, 100)
+    : null;
+
+  const commitDraft = (rawValue: string): string[] => {
+    if (!rawValue.trim()) return entries;
+    if (shouldAutoExtractPaste(rawValue)) {
+      const res = extractLocationsFromText(rawValue, entries, 100);
+      if (res.items.length > 0 || res.duplicateCount > 0) {
+        const next = [...entries, ...res.items];
+        onEntriesChange(next);
+        setDraft('');
+        if (res.items.length > 0) {
+          setPasteNotice(`Added ${formatExtractionSummary(res)}`);
+        }
+        return next;
+      }
+    }
+    const parts = rawValue
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-
-  const commitDraft = (rawValue: string): string[] => {
-    const parts = splitPastedEntries(rawValue);
     if (parts.length === 0) return entries;
     const existingLower = new Set(entries.map((e) => e.trim().toLowerCase()));
     const next = [...entries];
@@ -134,21 +228,36 @@ export function PostalInputControl({
   const handleLoadSample = () => {
     onEntriesChange([...SAMPLE_POSTAL_CODES]);
     setDraft('');
+    setBulkText('');
+    setInputMode('single');
+    setPasteNotice(null);
   };
 
   const handleSubmitPlot = async () => {
-    const merged = draft.trim().length > 0 ? commitDraft(draft) : entries;
+    let merged = entries;
+    if (inputMode === 'bulk' && bulkText.trim().length > 0) {
+      const res = extractLocationsFromText(bulkText, entries, 100);
+      merged = [...entries, ...res.items];
+      onEntriesChange(merged);
+      setBulkText('');
+      setInputMode('single');
+    } else if (draft.trim().length > 0) {
+      merged = commitDraft(draft);
+    }
     const cleaned = merged.map((e) => e.trim()).filter(Boolean).slice(0, 100);
     if (cleaned.length === 0) return;
     const ok = await onPlot(cleaned);
     if (ok) {
       setPanelOpen(false);
       setListExpanded(false);
+      setPasteNotice(null);
     }
   };
 
   const handleClear = () => {
     setDraft('');
+    setBulkText('');
+    setPasteNotice(null);
     setListExpanded(false);
     onClearAll();
   };
@@ -167,42 +276,72 @@ export function PostalInputControl({
       ref={containerRef}
       className="absolute top-3.5 left-3.5 z-[500] flex flex-col items-start gap-2.5 max-w-[calc(100vw-116px)] sm:max-w-[360px]"
     >
-      {/* Initial Sleek Spotlight Command Bar */}
+      {/* Initial Sleek Branded Command Dock */}
       {!panelOpen && !hasPlotted && (
-        <div className="flex items-center h-11 p-1 bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)]">
-          <button
-            type="button"
-            onClick={() => {
-              setSavedOpen(false);
-              setPanelOpen(true);
-            }}
-            className="flex items-center gap-2.5 h-full pl-3.5 pr-4 text-sm font-medium text-slate-700 hover:text-slate-950 rounded-xl hover:bg-slate-900/[0.04] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Search className="w-4 h-4 text-[#e76f51] shrink-0" />
-            <span>Postal codes or address</span>
-          </button>
+        <div className="bg-white/90 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] overflow-hidden">
+          <div className="flex items-center justify-between gap-2.5 px-3 pt-2.5 pb-1.5 border-b border-slate-900/5">
+            <div className="flex items-center gap-2 min-w-0">
+              <img
+                src="/pwa-192x192.png"
+                alt="PostalRoute SG"
+                className="w-6 h-6 rounded-lg ring-1 ring-slate-900/8 shrink-0 bg-[#fefcfa]"
+              />
+              <div className="flex items-baseline gap-1.5 min-w-0 truncate">
+                <span className="text-sm font-bold text-slate-900 tracking-tight truncate">
+                  PostalRoute SG
+                </span>
+                <span className="text-[11px] font-medium text-[#c24c30] hidden sm:inline whitespace-nowrap">
+                  Meals on Wheels
+                </span>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenGuide}
+              className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Quick guide"
+              aria-label="Open quick guide"
+            >
+              <HelpCircle className="w-3.5 h-3.5" />
+              <span>Guide</span>
+            </button>
+          </div>
 
-          <span className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" aria-hidden="true" />
+          <div className="flex items-center h-11 p-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSavedOpen(false);
+                setPanelOpen(true);
+              }}
+              className="flex items-center gap-2.5 h-full pl-2.5 pr-3.5 text-sm font-medium text-slate-700 hover:text-slate-950 rounded-xl hover:bg-slate-900/[0.04] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Search className="w-4 h-4 text-[#e76f51] shrink-0" />
+              <span>Postal codes or address</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setSavedOpen((prev) => !prev)}
-            aria-expanded={savedOpen}
-            className={`inline-flex items-center gap-1.5 h-full px-3 text-sm font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
-              savedOpen
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.04]'
-            }`}
-            title="Saved lists"
-          >
-            <Bookmark className="w-4 h-4" />
-            <span className="hidden sm:inline">Saved</span>
-            {savedClusters.length > 0 && (
-              <span className="font-mono text-xs opacity-75 tabular-nums">
-                {savedClusters.length}
-              </span>
-            )}
-          </button>
+            <span className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" aria-hidden="true" />
+
+            <button
+              type="button"
+              onClick={() => setSavedOpen((prev) => !prev)}
+              aria-expanded={savedOpen}
+              className={`inline-flex items-center gap-1.5 h-full px-3 text-sm font-medium rounded-xl transition-colors cursor-pointer whitespace-nowrap ${
+                savedOpen
+                  ? 'bg-slate-900 text-white shadow-sm'
+                  : 'text-slate-600 hover:text-slate-950 hover:bg-slate-900/[0.04]'
+              }`}
+              title="Saved lists"
+            >
+              <Bookmark className="w-4 h-4" />
+              <span className="hidden sm:inline">Saved</span>
+              {savedClusters.length > 0 && (
+                <span className="font-mono text-xs opacity-75 tabular-nums">
+                  {savedClusters.length}
+                </span>
+              )}
+            </button>
+          </div>
         </div>
       )}
 
@@ -263,6 +402,15 @@ export function PostalInputControl({
                 }`}
               >
                 <Bookmark className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onOpenGuide}
+                title="Quick guide"
+                aria-label="Open quick guide"
+                className="inline-flex items-center justify-center h-7 w-7 text-slate-500 hover:text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer"
+              >
+                <HelpCircle className="w-3.5 h-3.5" />
               </button>
               <button
                 type="button"
@@ -395,8 +543,45 @@ export function PostalInputControl({
             </div>
           </div>
 
-          {/* Primary Top Input Row */}
-          {entries.length < 100 && (
+          {/* Mode Toggle: Single vs Bulk Paste */}
+          <div className="px-3.5 pb-2.5 flex items-center gap-2">
+            <div className="flex-1 grid grid-cols-2 gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-xl">
+              <button
+                type="button"
+                onClick={() => setInputMode('single')}
+                className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer ${
+                  inputMode === 'single'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Single
+              </button>
+              <button
+                type="button"
+                onClick={() => setInputMode('bulk')}
+                className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer ${
+                  inputMode === 'bulk'
+                    ? 'bg-white text-slate-900 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Bulk Paste
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleClipboardButton()}
+              className="inline-flex items-center gap-1 h-8 px-2.5 rounded-xl bg-[#e76f51]/12 hover:bg-[#e76f51]/20 text-[#c24c30] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              title="Paste from clipboard & extract postal codes"
+            >
+              <ClipboardPaste className="w-3.5 h-3.5" />
+              <span>Paste</span>
+            </button>
+          </div>
+
+          {/* Primary Input: Single or Bulk Paste */}
+          {entries.length < 100 && inputMode === 'single' && (
             <div className="px-3.5 pb-2.5">
               <div className="flex items-center gap-2 px-3 h-10 bg-slate-100/90 focus-within:bg-white rounded-xl ring-1 ring-slate-900/6 focus-within:ring-2 focus-within:ring-[#e76f51] transition-all">
                 <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
@@ -406,7 +591,8 @@ export function PostalInputControl({
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={handleDraftKeyDown}
-                  placeholder="Postal code or address..."
+                  onPaste={handleDraftPaste}
+                  placeholder="Postal code, address, or paste list..."
                   className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
                 />
                 <button
@@ -424,6 +610,40 @@ export function PostalInputControl({
                   )}
                 </button>
               </div>
+            </div>
+          )}
+
+          {inputMode === 'bulk' && (
+            <div className="px-3.5 pb-2.5 space-y-2">
+              <textarea
+                ref={bulkTextareaRef}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                rows={4}
+                placeholder={'Paste WhatsApp, email, or Excel list:\nMdm Tan - Blk 287B Jurong East St 21 S(602287)\nMr Lim - 650309 (no chilli)\nBlk 310 Bukit Batok St 32'}
+                className="w-full px-3 py-2 text-xs leading-relaxed bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all resize-none text-slate-900 placeholder:text-slate-400"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-500 truncate">
+                  {bulkPreview
+                    ? `Found ${formatExtractionSummary(bulkPreview)}`
+                    : 'Auto-extracts 6-digit postal codes'}
+                </span>
+                <button
+                  type="button"
+                  disabled={!bulkPreview || bulkPreview.items.length === 0}
+                  onClick={() => applyExtractedText(bulkText, true)}
+                  className="px-3 py-1 rounded-lg bg-slate-900 text-white text-xs font-semibold disabled:opacity-35 transition-opacity cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  Extract & Add
+                </button>
+              </div>
+            </div>
+          )}
+
+          {pasteNotice && (
+            <div className="mx-3.5 mb-2 px-2.5 py-1.5 rounded-lg bg-[#e76f51]/10 text-[#b8462a] text-xs font-medium">
+              {pasteNotice}
             </div>
           )}
 

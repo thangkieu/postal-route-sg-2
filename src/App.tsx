@@ -16,8 +16,10 @@ import { ClusterTray } from './components/ClusterTray';
 import { RouteMap } from './components/RouteMap';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { QuickGuideModal } from './components/QuickGuideModal';
 
 const SAVED_CLUSTERS_KEY = 'postalroute_sg_saved_clusters_v2';
+const GUIDE_SEEN_KEY = 'postalroute_sg_guide_seen_v1';
 
 function loadSavedClusters(): SavedCluster[] {
   try {
@@ -55,8 +57,24 @@ export default function App() {
     seq: number;
   } | null>(null);
   const [fitRequestSeq, setFitRequestSeq] = useState(0);
+  const [guideOpen, setGuideOpen] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_SEEN_KEY) !== '1';
+    } catch {
+      return false;
+    }
+  });
 
   const routeReqIdRef = useRef(0);
+
+  const handleCloseGuide = useCallback(() => {
+    setGuideOpen(false);
+    try {
+      localStorage.setItem(GUIDE_SEEN_KEY, '1');
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -399,6 +417,7 @@ export default function App() {
         savedClusters={savedClusters}
         onLoadSavedCluster={handleLoadSavedCluster}
         onDeleteSavedCluster={handleDeleteSavedCluster}
+        onOpenGuide={() => setGuideOpen(true)}
       />
 
       {stops.length > 0 && clusterItems.length === 0 && (
@@ -439,6 +458,8 @@ export default function App() {
           {notice}
         </div>
       )}
+
+      <QuickGuideModal open={guideOpen} onClose={handleCloseGuide} />
     </div>
   );
 }
