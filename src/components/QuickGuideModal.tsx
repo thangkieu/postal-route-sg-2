@@ -48,7 +48,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/pwa-192x192.png"
-              alt="PostalRoute SG icon"
+              alt="Postals Route SG icon"
               className="w-12 h-12 rounded-2xl ring-1 ring-slate-900/8 shadow-sm shrink-0 bg-[#fefcfa]"
             />
             <div className="min-w-0">
@@ -56,7 +56,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
                 id="quick-guide-title"
                 className="text-lg font-bold text-slate-900 tracking-tight leading-tight"
               >
-                PostalRoute SG
+                Postals Route SG
               </h2>
               <p className="text-sm text-[#c24c30] font-medium mt-0.5">
                 Meals on Wheels Route Planner

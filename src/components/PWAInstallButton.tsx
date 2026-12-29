@@ -16,7 +16,7 @@ export function PWAInstallButton() {
         type="button"
         onClick={() => void install()}
         className="pr-pop-in inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/10 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.22)] text-sm font-semibold text-[#c24c30] hover:bg-white hover:text-[#9f3b22] transition-all cursor-pointer whitespace-nowrap"
-        aria-label="Install PostalRoute SG"
+        aria-label="Install Postals Route SG"
       >
         <Download className="w-4 h-4 shrink-0" />
         <span>Install</span>
@@ -31,7 +31,7 @@ export function PWAInstallButton() {
           type="button"
           onClick={() => setShowIOSGuide(true)}
           className="pr-pop-in inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/10 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.22)] text-sm font-semibold text-[#c24c30] hover:bg-white hover:text-[#9f3b22] transition-all cursor-pointer whitespace-nowrap"
-          aria-label="Install PostalRoute SG on iPhone or iPad"
+          aria-label="Install Postals Route SG on iPhone or iPad"
         >
           <Download className="w-4 h-4 shrink-0" />
           <span>Install</span>
@@ -44,12 +44,12 @@ export function PWAInstallButton() {
                 <div className="flex items-center gap-3">
                   <img
                     src="/apple-touch-icon.png"
-                    alt="PostalRoute SG icon"
+                    alt="Postals Route SG icon"
                     className="w-11 h-11 rounded-xl ring-1 ring-slate-900/10 shrink-0"
                   />
                   <div>
                     <h3 className="text-base font-semibold text-slate-900">
-                      Install PostalRoute SG
+                      Install Postals Route SG
                     </h3>
                     <p className="text-xs text-slate-500">
                       Add to your Home Screen

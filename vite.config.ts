@@ -21,8 +21,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'PostalRoute SG',
-          short_name: 'PostalRoute',
+          name: 'Postals Route SG',
+          short_name: 'Postals Route',
           description:
             'Singapore postal code and address route planner with sheltered walkways and nearby MRT/bus stops.',
           theme_color: '#fbf7e8',

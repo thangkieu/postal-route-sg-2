@@ -333,23 +333,23 @@ export function PostalInputControl({
   return (
     <div
       ref={containerRef}
-      className="absolute top-3.5 left-3.5 z-[500] flex flex-col items-start gap-2.5 max-w-[calc(100vw-116px)] sm:max-w-[360px]"
+      className="absolute top-3.5 left-3.5 right-3.5 md:right-auto md:w-[392px] z-[500] flex flex-col items-stretch gap-2.5"
     >
       {/* Initial Sleek Branded Command Dock */}
       {!panelOpen && !hasPlotted && (
-        <div className="bg-white/90 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] overflow-hidden">
+        <div className="w-full bg-white/90 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)] overflow-hidden">
           <div className="flex items-center justify-between gap-2.5 px-3 pt-2.5 pb-1.5 border-b border-slate-900/5">
             <div className="flex items-center gap-2 min-w-0">
               <img
                 src="/pwa-192x192.png"
-                alt="PostalRoute SG"
+                alt="Postals Route SG"
                 className="w-6 h-6 rounded-lg ring-1 ring-slate-900/8 shrink-0 bg-[#fefcfa]"
               />
               <div className="flex items-baseline gap-1.5 min-w-0 truncate">
                 <span className="text-sm font-bold text-slate-900 tracking-tight truncate">
-                  PostalRoute SG
+                  Postals Route SG
                 </span>
-                <span className="text-[11px] font-medium text-[#c24c30] hidden sm:inline whitespace-nowrap">
+                <span className="text-[11px] font-medium text-[#c24c30] hidden min-[390px]:inline whitespace-nowrap">
                   Meals on Wheels
                 </span>
               </div>
@@ -373,10 +373,10 @@ export function PostalInputControl({
                 setSavedOpen(false);
                 setPanelOpen(true);
               }}
-              className="flex items-center gap-2.5 h-full pl-2.5 pr-3.5 text-sm font-medium text-slate-700 hover:text-slate-950 rounded-xl hover:bg-slate-900/[0.04] transition-colors cursor-pointer whitespace-nowrap"
+              className="flex-1 min-w-0 flex items-center gap-2.5 h-full pl-2.5 pr-3 text-sm font-medium text-slate-700 hover:text-slate-950 rounded-xl hover:bg-slate-900/[0.04] transition-colors cursor-pointer whitespace-nowrap text-left"
             >
               <Search className="w-4 h-4 text-[#e76f51] shrink-0" />
-              <span>Postal codes or address</span>
+              <span className="truncate">Postal codes or address</span>
             </button>
 
             <span className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" aria-hidden="true" />
@@ -406,7 +406,7 @@ export function PostalInputControl({
 
       {/* Plotted State: Sleek Frosted Glass Dock (no bland bullet box) */}
       {!panelOpen && hasPlotted && (
-        <div className="pr-pop-in w-[308px] sm:w-[348px] max-w-[calc(100vw-116px)] bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.2)] overflow-hidden">
+        <div className="pr-pop-in w-full bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_14px_36px_-10px_rgba(15,23,42,0.2)] overflow-hidden">
           {/* Top Compact Header Row */}
           <div className="flex items-center justify-between gap-2 pl-3.5 pr-2 pt-2.5 pb-1.5">
             <button
@@ -577,7 +577,7 @@ export function PostalInputControl({
 
       {/* Spotlight-Style Expanded Input Panel */}
       {panelOpen && (
-        <div className="pr-pop-in w-[336px] sm:w-[372px] max-w-[calc(100vw-28px)] bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] overflow-hidden">
+        <div className="pr-pop-in w-full bg-white/92 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.28)] overflow-hidden">
           {/* Header */}
           <div className="flex items-center justify-between gap-2 px-4 pt-3.5 pb-2">
             <span className="text-[15px] font-semibold text-slate-900 tracking-tight">
@@ -926,7 +926,7 @@ export function PostalInputControl({
 
       {/* Sleek Saved Lists Frosted Popover (Predefined Lists + Saved Routes) */}
       {savedOpen && !panelOpen && (
-        <div className="pr-pop-in w-[320px] sm:w-[348px] max-w-[calc(100vw-28px)] bg-white/95 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.26)] overflow-hidden text-sm">
+        <div className="pr-pop-in w-full bg-white/95 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/10 shadow-[0_24px_54px_-12px_rgba(15,23,42,0.26)] overflow-hidden text-sm">
           <div className="flex items-center justify-between px-4 py-3 border-b border-slate-900/6">
             <span className="font-semibold text-slate-900 tracking-tight">Saved</span>
             <button

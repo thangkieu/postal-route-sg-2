@@ -800,37 +800,24 @@ export function RouteMap({
     <div className="relative w-full h-full bg-slate-100">
       <div ref={containerRef} className="w-full h-full z-0" />
 
-      {/* Unified Top-Right Frosted Glass Dock: Fit + Layers */}
+      {/* Unified Bottom-Right Frosted Glass Stack above Zoom (+ / -): Fit + Layers */}
       <div
         ref={layersMenuRef}
-        className={`absolute top-3.5 right-3.5 flex flex-col items-end gap-2.5 ${
+        className={`absolute bottom-[112px] right-[14px] flex flex-col-reverse items-end gap-2.5 ${
           layersOpen ? 'z-[560]' : 'z-[500]'
         }`}
       >
-        <div className="flex items-center h-11 p-1 bg-white/88 backdrop-blur-xl rounded-2xl ring-1 ring-slate-900/8 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.18)]">
-          {hasAnyPoints && (
-            <>
-              <button
-                type="button"
-                onClick={fitAllPoints}
-                className="inline-flex items-center justify-center w-9 h-full text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.05] rounded-xl transition-colors cursor-pointer"
-                title="Fit all pins"
-                aria-label="Fit all pins"
-              >
-                <Maximize2 className="w-4 h-4" />
-              </button>
-              <span className="h-5 w-px bg-slate-200/90 mx-0.5 shrink-0" aria-hidden="true" />
-            </>
-          )}
-
+        <div className="flex flex-col items-center w-[36px] bg-white/88 backdrop-blur-xl rounded-[14px] border border-slate-900/8 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.18)] overflow-hidden">
           <button
             type="button"
             onClick={() => setLayersOpen((prev) => !prev)}
             aria-expanded={layersOpen}
-            className={`inline-flex items-center gap-1.5 h-full px-3 text-sm font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+            title="Map layers"
+            aria-label="Map layers"
+            className={`relative inline-flex items-center justify-center w-[34px] h-[34px] transition-all cursor-pointer ${
               layersOpen || showTransit || showSheltered
-                ? 'bg-slate-900 text-white shadow-sm'
-                : 'text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.05]'
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.06]'
             }`}
           >
             {transitLoading || shelteredLoading ? (
@@ -838,13 +825,28 @@ export function RouteMap({
             ) : (
               <Layers className="w-4 h-4" />
             )}
-            <span className="hidden sm:inline">Layers</span>
             {(showTransit || showSheltered) && (
-              <span className="font-mono text-xs opacity-80 tabular-nums">
-                {(showTransit ? 1 : 0) + (showSheltered ? 1 : 0)}
-              </span>
+              <span
+                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#e76f51] ring-1 ring-white"
+                aria-hidden="true"
+              />
             )}
           </button>
+
+          {hasAnyPoints && (
+            <>
+              <span className="w-full h-px bg-slate-900/8 shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={fitAllPoints}
+                className="inline-flex items-center justify-center w-[34px] h-[34px] text-slate-700 hover:text-slate-950 hover:bg-slate-900/[0.06] transition-colors cursor-pointer"
+                title="Fit all pins"
+                aria-label="Fit all pins"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            </>
+          )}
         </div>
 
         {layersOpen && (
