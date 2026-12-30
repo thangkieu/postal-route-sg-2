@@ -367,7 +367,7 @@ export default function App() {
       tripType,
     };
     setSavedClusters((prev) => [entry, ...prev].slice(0, 30));
-    showNotice('List saved');
+    showNotice(`Saved route "${name}"`);
   };
 
   const handleLoadSavedCluster = (cluster: SavedCluster) => {
@@ -394,12 +394,12 @@ export default function App() {
     }
     void calculateClusterPath(cluster.items, cluster.travelMode, cluster.tripType);
     setFitRequestSeq((s) => s + 1);
-    showNotice(`Loaded ${cluster.name}`);
+    showNotice(`Opened route "${cluster.name}"`);
   };
 
   const handleDeleteSavedCluster = (id: string) => {
     setSavedClusters((prev) => prev.filter((c) => c.id !== id));
-    showNotice('Saved list deleted');
+    showNotice('Route deleted');
   };
 
   const handleSavePredefinedList = (
@@ -431,12 +431,12 @@ export default function App() {
       };
       return [nextItem, ...prev].slice(0, 40);
     });
-    showNotice(existingId ? `Updated ${trimmedName}` : `Saved ${trimmedName}`);
+    showNotice(existingId ? `Updated list "${trimmedName}"` : `Saved list "${trimmedName}"`);
   };
 
   const handleDeletePredefinedList = (id: string) => {
     setPredefinedLists((prev) => prev.filter((p) => p.id !== id));
-    showNotice('Predefined list deleted');
+    showNotice('List deleted');
   };
 
   const handlePlotPredefinedList = async (list: PredefinedList): Promise<boolean> => {

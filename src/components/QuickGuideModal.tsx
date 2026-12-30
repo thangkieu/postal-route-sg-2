@@ -8,23 +8,23 @@ interface QuickGuideModalProps {
 const GUIDE_STEPS = [
   {
     icon: MapPin,
-    title: 'Plot or reuse a list',
-    body: 'Enter HDB blocks or 6-digit postal codes (e.g. Blk 287B Jurong East St 21 or 650309), paste a whole WhatsApp list, or pick a saved Predefined list to plot in one tap.',
+    title: 'Plot or reuse a postal list',
+    body: 'Enter HDB blocks or 6-digit postal codes, paste a whole WhatsApp list, or save a reusable set with Save as list under Lists to Load & plot anytime.',
   },
   {
     icon: Route,
-    title: 'Tap pins to group a run',
-    body: 'Simply tap any dark pin on the map to add it to your cluster—tap again to remove. Coral numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
+    title: 'Tap pins to group a route',
+    body: 'Simply tap any dark pin on the map to add it to your route—tap again to remove. Coral numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
   },
   {
     icon: Umbrella,
     title: 'Check sheltered walkways & transit',
-    body: 'Open Layers to view sheltered walkways during rain or nearby MRT & bus stops—tap any bus stop or station to add it straight into your run.',
+    body: 'Open Layers to view sheltered walkways during rain or nearby MRT & bus stops—tap any bus stop or station to add it straight into your route.',
   },
   {
     icon: Bookmark,
-    title: 'Save predefined lists & routes',
-    body: 'Keep simple reusable postal lists under Predefined (so you never re-type them) or save finished meal rounds under Routes in Saved.',
+    title: 'Save finished routes',
+    body: 'Once you pick your stops, tap Save route in the bottom tray. Open it anytime from the bookmark Routes menu on the top bar.',
   },
 ];
 
@@ -59,7 +59,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
                 Postals Route SG
               </h2>
               <p className="text-sm text-[#c24c30] font-medium mt-0.5">
-                Meals on Wheels Route Planner
+                Singapore Route Planner
               </p>
             </div>
           </div>
@@ -75,7 +75,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
         </div>
 
         <p className="mt-3.5 text-sm text-slate-600 leading-relaxed">
-          Quickly plot Singapore addresses, group stops into a delivery cluster, and check sheltered walkways before heading out on your meal round.
+          Quickly plot Singapore addresses, group stops into a route cluster, and check sheltered walkways before heading out.
         </p>
 
         {/* Steps */}

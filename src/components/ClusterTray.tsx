@@ -155,7 +155,7 @@ export function ClusterTray({
               }`}
             >
               <Bookmark className="w-3 h-3" />
-              Save
+              Save route
             </button>
             <button
               type="button"
@@ -185,7 +185,7 @@ export function ClusterTray({
               type="text"
               value={saveName}
               onChange={(e) => setSaveName(e.target.value)}
-              placeholder="Name this cluster (e.g. Marina Run)"
+              placeholder="Route name (e.g. Jurong Run A)"
               autoFocus
               className="flex-1 min-w-0 px-3 py-2 text-sm bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all"
             />
@@ -193,7 +193,7 @@ export function ClusterTray({
               type="submit"
               className="px-4 py-2 text-sm font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] hover:from-[#ec7f63] hover:to-[#cf5639] rounded-xl shadow-sm transition-all cursor-pointer whitespace-nowrap"
             >
-              Save
+              Save route
             </button>
           </form>
         )}
