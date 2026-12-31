@@ -1,11 +1,14 @@
 import { useState } from 'react';
 import {
   Bookmark,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   ExternalLink,
   Flag,
   Loader2,
+  Share2,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +20,11 @@ import {
   TravelModeKey,
 } from '../types';
 import { formatDistanceKm, formatDuration } from '../lib/geo';
+import {
+  buildSharedRouteUrl,
+  copyTextWithFallback,
+  shareUrlOrCopy,
+} from '../lib/shareLink';
 
 interface ClusterTrayProps {
   items: ClusterItem[];
@@ -32,6 +40,7 @@ interface ClusterTrayProps {
   onClearCluster: () => void;
   onSaveCluster: (name: string) => void;
   onFocusItem: (item: ClusterItem) => void;
+  onNotify: (msg: string) => void;
 }
 
 export function ClusterTray({
@@ -48,10 +57,12 @@ export function ClusterTray({
   onClearCluster,
   onSaveCluster,
   onFocusItem,
+  onNotify,
 }: ClusterTrayProps) {
   const [expanded, setExpanded] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saveName, setSaveName] = useState('');
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   if (items.length === 0) return null;
 
@@ -95,6 +106,81 @@ export function ClusterTray({
           return `https://www.openstreetmap.org/directions?engine=${engine}&route=${encodeURIComponent(param)}`;
         })()
       : null;
+
+  const googleMapsUrl =
+    orderedItems.length >= 2
+      ? (() => {
+          const gMode =
+            travelMode === 'WALK'
+              ? 'walking'
+              : travelMode === 'BICYCLE'
+                ? 'bicycling'
+                : travelMode === 'TWO_WHEELER'
+                  ? 'two-wheeler'
+                  : 'driving';
+          const fullPts =
+            tripType === 'round_trip'
+              ? [...orderedItems, orderedItems[0]]
+              : orderedItems;
+          // Google Maps supports origin + destination + up to 9 waypoints (11 points total)
+          const capped = fullPts.length > 11 ? fullPts.slice(0, 11) : fullPts;
+          const origin = `${capped[0].lat.toFixed(5)},${capped[0].lng.toFixed(5)}`;
+          const destination = `${capped[capped.length - 1].lat.toFixed(5)},${capped[capped.length - 1].lng.toFixed(5)}`;
+          const waypoints = capped
+            .slice(1, -1)
+            .map((p) => `${p.lat.toFixed(5)},${p.lng.toFixed(5)}`)
+            .join('|');
+          const base = `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}&travelmode=${gMode}`;
+          return waypoints ? `${base}&waypoints=${encodeURIComponent(waypoints)}` : base;
+        })()
+      : null;
+
+  const handleCopyWhatsAppSummary = async () => {
+    const modeLabel =
+      TRAVEL_MODE_OPTIONS.find((o) => o.key === travelMode)?.label ?? travelMode;
+    const stats = route
+      ? `${formatDistanceKm(route.totalDistanceMeters)} · ${formatDuration(route.totalDurationMillis)} · ${modeLabel}`
+      : modeLabel;
+    const lines = [
+      `Postals Route SG (${orderedItems.length} stops · ${stats})`,
+      ...orderedItems.map((it, idx) => {
+        const leg = incomingLegById[it.id];
+        const legTxt = leg ? ` (+${formatDistanceKm(leg.distanceMeters)})` : '';
+        return `${idx + 1}. ${it.label}${legTxt}`;
+      }),
+    ];
+    if (tripType === 'round_trip' && orderedItems.length >= 2) {
+      lines.push(`↩ Back to ${orderedItems[0].label}`);
+    }
+    if (googleMapsUrl) {
+      lines.push(`Google Maps: ${googleMapsUrl}`);
+    }
+    const ok = await copyTextWithFallback(lines.join('\n'));
+    if (ok) {
+      setCopiedSummary(true);
+      onNotify('Copied route summary');
+      window.setTimeout(() => setCopiedSummary(false), 2000);
+    } else {
+      onNotify('Could not copy summary');
+    }
+  };
+
+  const handleShareRoute = async () => {
+    const routeName = `Route · ${orderedItems.length} stops`;
+    const url = buildSharedRouteUrl({
+      name: routeName,
+      travelMode,
+      tripType,
+      items: orderedItems,
+    });
+    const result = await shareUrlOrCopy({
+      title: `Postals Route SG — ${routeName}`,
+      text: `Open this ${orderedItems.length}-stop route on Postals Route SG`,
+      url,
+    });
+    if (result === 'copied') onNotify('Route share link copied');
+    else if (result === 'failed') onNotify('Could not share link');
+  };
 
   const handleConfirmSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -317,27 +403,79 @@ export function ClusterTray({
               })}
             </ol>
 
-            <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-900/5 flex items-center justify-between gap-2 text-[13px]">
-              {osmUrl ? (
-                <a
-                  href={osmUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 font-semibold text-[#c24c30] hover:text-[#9f3b22]"
+            <div className="px-3.5 py-2.5 bg-slate-50/70 border-t border-slate-900/5 space-y-2 text-[13px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {googleMapsUrl ? (
+                  <a
+                    href={googleMapsUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={
+                      orderedItems.length > 11
+                        ? 'Google Maps supports up to 11 stops per link'
+                        : 'Open route in Google Maps'
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#e76f51] hover:bg-[#cf5639] text-white text-xs font-semibold transition-colors whitespace-nowrap"
+                  >
+                    <span>Google Maps</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <span className="text-xs text-slate-400">Select 2+ stops for directions</span>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyWhatsAppSummary()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 ring-1 ring-slate-900/8 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  title="Copy ordered list for WhatsApp"
                 >
-                  Open in OpenStreetMap
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ) : (
-                <span className="text-slate-400">Select 2+ items for path</span>
-              )}
-              <button
-                type="button"
-                onClick={onClearCluster}
-                className="text-slate-500 hover:text-red-600 font-medium cursor-pointer"
-              >
-                Clear
-              </button>
+                  {copiedSummary ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span>Copied</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleShareRoute()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 ring-1 ring-slate-900/8 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                  title="Share link to this route"
+                >
+                  <Share2 className="w-3 h-3" />
+                  <span>Share</span>
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 text-xs">
+                {osmUrl ? (
+                  <a
+                    href={osmUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 font-medium text-slate-500 hover:text-[#c24c30]"
+                  >
+                    <span>OpenStreetMap</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <span />
+                )}
+                <button
+                  type="button"
+                  onClick={onClearCluster}
+                  className="text-slate-500 hover:text-red-600 font-medium cursor-pointer"
+                >
+                  Clear route
+                </button>
+              </div>
             </div>
           </div>
         )}

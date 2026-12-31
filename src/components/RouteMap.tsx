@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Layers, Loader2, Maximize2, X } from 'lucide-react';
+import { Lasso, Layers, Loader2, Maximize2, X } from 'lucide-react';
 import {
   ClusterItem,
   MAP_STYLE_OPTIONS,
@@ -13,6 +13,25 @@ import {
   fetchNearbyTransitDirect,
   fetchShelteredWalkwaysDirect,
 } from '../lib/directApi';
+import { getRegionForStop, SgRegionKey } from '../lib/regions';
+
+function pointInPolygon(
+  point: { x: number; y: number },
+  polygon: Array<{ x: number; y: number }>
+): boolean {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersect =
+      yi > point.y !== yj > point.y &&
+      point.x < ((xj - xi) * (point.y - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
 
 const SINGAPORE_CENTER: [number, number] = [1.3521, 103.8198];
 const SINGAPORE_BOUNDS: [[number, number], [number, number]] = [
@@ -61,7 +80,9 @@ interface RouteMapProps {
   route: OptimizedRouteData | null;
   focusRequest: { lat: number; lng: number; seq: number } | null;
   fitRequestSeq: number;
+  activeRegionFilter?: SgRegionKey | null;
   onToggleClusterItem: (item: ClusterItem) => void;
+  onBulkAddClusterItems: (items: ClusterItem[]) => void;
   onSetClusterStart: (id: string) => void;
 }
 
@@ -72,7 +93,9 @@ export function RouteMap({
   route,
   focusRequest,
   fitRequestSeq,
+  activeRegionFilter = null,
   onToggleClusterItem,
+  onBulkAddClusterItems,
 }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -103,12 +126,56 @@ export function RouteMap({
   const [transitStations, setTransitStations] = useState<TransitItem[]>([]);
   const [transitBusStops, setTransitBusStops] = useState<TransitItem[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [lassoMode, setLassoMode] = useState(false);
+  const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }>>([]);
+  const isDrawingLassoRef = useRef(false);
+  const lassoPointsRef = useRef<Array<{ x: number; y: number }>>([]);
   const layersMenuRef = useRef<HTMLDivElement | null>(null);
 
   const onToggleClusterRef = useRef(onToggleClusterItem);
+  const onBulkAddClusterRef = useRef(onBulkAddClusterItems);
   useEffect(() => {
     onToggleClusterRef.current = onToggleClusterItem;
+    onBulkAddClusterRef.current = onBulkAddClusterItems;
   });
+
+  // Pause map panning/zooming while drawing a lasso polygon
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (lassoMode) {
+      map.dragging.disable();
+      map.touchZoom.disable();
+      map.doubleClickZoom.disable();
+      map.scrollWheelZoom.disable();
+      map.boxZoom.disable();
+    } else {
+      map.dragging.enable();
+      map.touchZoom.enable();
+      map.doubleClickZoom.enable();
+      map.scrollWheelZoom.enable();
+      map.boxZoom.enable();
+      isDrawingLassoRef.current = false;
+      lassoPointsRef.current = [];
+      setLassoPoints([]);
+    }
+  }, [lassoMode]);
+
+  useEffect(() => {
+    if (!lassoMode) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLassoMode(false);
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [lassoMode]);
+
+  // Turn off lasso mode if there are no stops left
+  useEffect(() => {
+    if (stops.length === 0 && lassoMode) {
+      setLassoMode(false);
+    }
+  }, [stops.length, lassoMode]);
 
   // Track cluster order & lookup maps
   const clusterOrderIndexById = useMemo(() => {
@@ -484,6 +551,11 @@ export function RouteMap({
       renderedIds.add(clusterItem.id);
       const orderIdx = clusterOrderIndexById[clusterItem.id];
       const isSelected = orderIdx !== undefined;
+      const region = getRegionForStop(clusterItem.label, formattedAddress);
+
+      if (!isSelected && activeRegionFilter && region.key !== activeRegionFilter) {
+        return;
+      }
 
       let icon: L.DivIcon;
       if (isSelected) {
@@ -509,8 +581,8 @@ export function RouteMap({
           html: `<div class="pr-pin-wrap" style="width:30px;height:40px;">
             <svg width="30" height="40" viewBox="0 0 30 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
               <ellipse cx="15" cy="37.2" rx="5" ry="1.8" fill="rgba(15,23,42,0.34)"/>
-              <path d="M15 2C8.096 2 2.5 7.596 2.5 14.5C2.5 23.3 12.6 33.4 14.2 34.95C14.65 35.38 15.35 35.38 15.8 34.95C17.4 33.4 27.5 23.3 27.5 14.5C27.5 7.596 21.904 2 15 2Z" fill="#264653" stroke="#ffffff" stroke-width="2.5"/>
-              <path d="M15 4.8C9.643 4.8 5.3 9.143 5.3 14.5C5.3 16.5 5.95 18.6 7.05 20.6C7.15 11.7 11.75 7.4 20.2 7.8C18.75 5.95 16.95 4.8 15 4.8Z" fill="#3a6575" fill-opacity="0.5"/>
+              <path d="M15 2C8.096 2 2.5 7.596 2.5 14.5C2.5 23.3 12.6 33.4 14.2 34.95C14.65 35.38 15.35 35.38 15.8 34.95C17.4 33.4 27.5 23.3 27.5 14.5C27.5 7.596 21.904 2 15 2Z" fill="${region.color}" stroke="#ffffff" stroke-width="2.5"/>
+              <path d="M15 4.8C9.643 4.8 5.3 9.143 5.3 14.5C5.3 16.5 5.95 18.6 7.05 20.6C7.15 11.7 11.75 7.4 20.2 7.8C18.75 5.95 16.95 4.8 15 4.8Z" fill="${region.highlight}" fill-opacity="0.52"/>
               <circle cx="15" cy="14.2" r="5" fill="#ffffff"/>
             </svg>
           </div>`,
@@ -523,7 +595,7 @@ export function RouteMap({
       const marker = L.marker([clusterItem.lat, clusterItem.lng], {
         icon,
         zIndexOffset: isSelected ? 900 : 400,
-        title: `${clusterItem.label} — ${formattedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
+        title: `${clusterItem.label} (${region.label}) — ${formattedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
       }).addTo(layer);
 
       marker.on('click', () => {
@@ -551,7 +623,7 @@ export function RouteMap({
         renderPostalMarker(c, c.subtitle || c.label);
       }
     }
-  }, [stops, clusterItems, clusterOrderIndexById]);
+  }, [stops, clusterItems, clusterOrderIndexById, activeRegionFilter]);
 
   // Render MRT/LRT and Bus stop markers (overlay OR pinned because they are in cluster)
   useEffect(() => {
@@ -796,21 +868,132 @@ export function RouteMap({
 
   const hasAnyPoints = stops.length > 0 || clusterItems.length > 0;
 
+  const handleLassoPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!lassoMode) return;
+    e.preventDefault();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    isDrawingLassoRef.current = true;
+    lassoPointsRef.current = [pt];
+    setLassoPoints([pt]);
+  };
+
+  const handleLassoPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!isDrawingLassoRef.current) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const pt = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    const prev = lassoPointsRef.current[lassoPointsRef.current.length - 1];
+    if (!prev || Math.hypot(pt.x - prev.x, pt.y - prev.y) >= 4) {
+      const next = [...lassoPointsRef.current, pt];
+      lassoPointsRef.current = next;
+      setLassoPoints(next);
+    }
+  };
+
+  const handleLassoPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (!isDrawingLassoRef.current) return;
+    e.preventDefault();
+    isDrawingLassoRef.current = false;
+    const polygon = lassoPointsRef.current;
+    lassoPointsRef.current = [];
+    setLassoPoints([]);
+
+    const map = mapRef.current;
+    if (!map || polygon.length < 3) {
+      return;
+    }
+
+    const matched: ClusterItem[] = [];
+    for (const stop of stops) {
+      const region = getRegionForStop(stop.postalCode, stop.formattedAddress);
+      if (activeRegionFilter && region.key !== activeRegionFilter) continue;
+      const pt = map.latLngToContainerPoint([stop.lat, stop.lng]);
+      if (pointInPolygon({ x: pt.x, y: pt.y }, polygon)) {
+        const isPostalSix = /^\d{6}$/.test(stop.postalCode);
+        matched.push({
+          id: `postal:${stop.id}`,
+          kind: 'postal',
+          label: isPostalSix ? stop.postalCode : stop.query || stop.formattedAddress,
+          subtitle: stop.formattedAddress,
+          lat: stop.lat,
+          lng: stop.lng,
+        });
+      }
+    }
+
+    if (matched.length > 0) {
+      onBulkAddClusterRef.current(matched);
+      setLassoMode(false);
+    } else {
+      setLassoMode(false);
+      onBulkAddClusterRef.current([]);
+    }
+  };
+
+  const lassoPathD =
+    lassoPoints.length > 1
+      ? `M ${lassoPoints.map((p) => `${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' L ')} Z`
+      : '';
+
   return (
     <div className="relative w-full h-full bg-slate-100">
       <div ref={containerRef} className="w-full h-full z-0" />
 
-      {/* Unified Bottom-Right Frosted Glass Stack above Zoom (+ / -): Fit + Layers */}
+      {/* Freehand Lasso Selection Overlay */}
+      {lassoMode && (
+        <>
+          <svg
+            className="absolute inset-0 w-full h-full z-[480] cursor-crosshair touch-none select-none"
+            onPointerDown={handleLassoPointerDown}
+            onPointerMove={handleLassoPointerMove}
+            onPointerUp={handleLassoPointerUp}
+            onPointerCancel={handleLassoPointerUp}
+            aria-label="Draw around pins to select them"
+          >
+            {lassoPathD && (
+              <>
+                <path
+                  d={lassoPathD}
+                  fill="rgba(231, 111, 81, 0.22)"
+                  stroke="rgba(255, 255, 255, 0.85)"
+                  strokeWidth={5.5}
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+                <path
+                  d={lassoPathD}
+                  fill="none"
+                  stroke="#e04f2d"
+                  strokeWidth={3}
+                  strokeDasharray="7 5"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                />
+              </>
+            )}
+          </svg>
+          <div className="pointer-events-none pr-pop-in absolute bottom-4 left-1/2 -translate-x-1/2 z-[490] px-4 py-2 rounded-2xl bg-slate-900/90 backdrop-blur-md text-white text-xs sm:text-sm font-medium shadow-lg whitespace-nowrap">
+            Draw a loop around pins to add them
+          </div>
+        </>
+      )}
+
+      {/* Unified Bottom-Right Frosted Glass Stack above Zoom (+ / -): Lasso (with NEW badge) + Layers + Fit */}
       <div
         ref={layersMenuRef}
         className={`absolute bottom-[112px] right-[14px] flex flex-col-reverse items-end gap-2.5 ${
           layersOpen ? 'z-[560]' : 'z-[500]'
         }`}
       >
-        <div className="flex flex-col items-center w-[36px] bg-white/88 backdrop-blur-xl rounded-[14px] border border-slate-900/8 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.18)] overflow-hidden">
+        <div className="flex flex-col items-center w-[36px] bg-white/92 backdrop-blur-xl rounded-[14px] border border-slate-900/10 shadow-[0_10px_28px_-8px_rgba(15,23,42,0.2)] overflow-hidden">
           <button
             type="button"
-            onClick={() => setLayersOpen((prev) => !prev)}
+            onClick={() => {
+              setLassoMode(false);
+              setLayersOpen((prev) => !prev);
+            }}
             aria-expanded={layersOpen}
             title="Map layers"
             aria-label="Map layers"
@@ -848,6 +1031,31 @@ export function RouteMap({
             </>
           )}
         </div>
+
+        {stops.length > 0 && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setLayersOpen(false);
+                setLassoMode((prev) => !prev);
+              }}
+              aria-pressed={lassoMode}
+              title={lassoMode ? 'Cancel lasso select' : 'Draw lasso to select stops'}
+              aria-label={lassoMode ? 'Cancel lasso select' : 'Draw lasso to select stops'}
+              className={`inline-flex items-center justify-center w-[38px] h-[38px] rounded-[14px] backdrop-blur-xl shadow-[0_10px_28px_-8px_rgba(15,23,42,0.28)] transition-all cursor-pointer ${
+                lassoMode
+                  ? 'bg-[#e76f51] text-white ring-2 ring-white'
+                  : 'bg-white text-[#c24c30] ring-2 ring-[#e76f51]/55 hover:bg-[#fff5f2]'
+              }`}
+            >
+              <Lasso className="w-4.5 h-4.5 stroke-[2.25]" />
+            </button>
+            <span className="pointer-events-none absolute -top-2 -right-2 px-1.5 py-[1px] rounded-full bg-red-600 text-white text-[9px] font-bold leading-tight tracking-wider uppercase shadow-sm ring-1 ring-white">
+              New
+            </span>
+          </div>
+        )}
 
         {layersOpen && (
           <>

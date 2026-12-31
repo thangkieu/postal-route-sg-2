@@ -14,6 +14,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Share2,
   Trash2,
   X,
 } from 'lucide-react';
@@ -22,6 +23,12 @@ import {
   formatExtractionSummary,
   shouldAutoExtractPaste,
 } from '../lib/extractLocations';
+import { getRegionCounts, getRegionForStop, SgRegionKey } from '../lib/regions';
+import {
+  buildSharedListUrl,
+  buildSharedRouteUrl,
+  shareUrlOrCopy,
+} from '../lib/shareLink';
 import {
   ClusterItem,
   PostalStop,
@@ -49,6 +56,9 @@ interface PostalInputControlProps {
   onSavePredefinedList: (name: string, entries: string[], existingId?: string) => void;
   onDeletePredefinedList: (id: string) => void;
   onPlotPredefinedList: (list: PredefinedList) => Promise<boolean>;
+  activeRegionFilter: SgRegionKey | null;
+  onRegionFilterChange: (region: SgRegionKey | null) => void;
+  onNotify: (msg: string) => void;
   onOpenGuide: () => void;
 }
 
@@ -70,6 +80,9 @@ export function PostalInputControl({
   onSavePredefinedList,
   onDeletePredefinedList,
   onPlotPredefinedList,
+  activeRegionFilter,
+  onRegionFilterChange,
+  onNotify,
   onOpenGuide,
 }: PostalInputControlProps) {
   const [panelOpen, setPanelOpen] = useState(false);
@@ -319,12 +332,45 @@ export function PostalInputControl({
     }
   };
 
+  const handleShareList = async (list: PredefinedList) => {
+    const url = buildSharedListUrl(list);
+    const result = await shareUrlOrCopy({
+      title: `Postals Route SG — ${list.name}`,
+      text: `Open this ${list.entries.length}-stop postal list on Postals Route SG`,
+      url,
+    });
+    if (result === 'copied') onNotify('List share link copied');
+    else if (result === 'failed') onNotify('Could not share link');
+  };
+
+  const handleShareSavedRoute = async (cluster: SavedCluster) => {
+    const url = buildSharedRouteUrl({
+      name: cluster.name,
+      travelMode: cluster.travelMode,
+      tripType: cluster.tripType,
+      items: cluster.items,
+    });
+    const result = await shareUrlOrCopy({
+      title: `Postals Route SG — ${cluster.name}`,
+      text: `Open this ${cluster.items.length}-stop route on Postals Route SG`,
+      url,
+    });
+    if (result === 'copied') onNotify('Route share link copied');
+    else if (result === 'failed') onNotify('Could not share link');
+  };
+
   const clusterIds = new Set(clusterItems.map((c) => c.id));
+  const regionCounts = getRegionCounts(stops);
+  const filteredStops = activeRegionFilter
+    ? stops.filter(
+        (s) => getRegionForStop(s.postalCode, s.formattedAddress).key === activeRegionFilter
+      )
+    : stops;
   const stopLabel = (s: PostalStop) =>
     /^\d{6}$/.test(s.postalCode) ? s.postalCode : s.query || s.formattedAddress;
 
-  const previewStops = stops.slice(0, 3);
-  const remainingCount = Math.max(0, stops.length - 3);
+  const previewStops = filteredStops.slice(0, 3);
+  const remainingCount = Math.max(0, filteredStops.length - 3);
   const hasPlotted = stops.length > 0;
   const totalDraftCount = entries.filter((e) => e.trim()).length + (draft.trim() ? 1 : 0);
 
@@ -479,6 +525,51 @@ export function PostalInputControl({
             </div>
           </div>
 
+          {/* Region Colour Filter Strip (only shown when stops span 2+ SG regions) */}
+          {regionCounts.length >= 2 && (
+            <div className="flex items-center gap-1.5 px-3 pb-2 overflow-x-auto no-scrollbar">
+              <button
+                type="button"
+                onClick={() => onRegionFilterChange(null)}
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+                  activeRegionFilter === null
+                    ? 'bg-slate-900 text-white'
+                    : 'bg-slate-900/[0.05] text-slate-600 hover:bg-slate-900/[0.1]'
+                }`}
+              >
+                All · {stops.length}
+              </button>
+              {regionCounts.map(({ meta, count }) => {
+                const isActive = activeRegionFilter === meta.key;
+                return (
+                  <button
+                    key={meta.key}
+                    type="button"
+                    onClick={() => onRegionFilterChange(isActive ? null : meta.key)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap shrink-0 tabular-nums ${
+                      isActive
+                        ? 'text-white shadow-sm'
+                        : 'bg-slate-900/[0.05] text-slate-700 hover:bg-slate-900/[0.1]'
+                    }`}
+                    style={isActive ? { backgroundColor: meta.color } : undefined}
+                    title={`Filter ${meta.label} pins`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{
+                        backgroundColor: isActive ? '#ffffff' : meta.color,
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span>
+                      {meta.label} · {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Clickable First-3 Compact Strip */}
           {!listExpanded && (
             <div className="flex items-center gap-1.5 px-3 pb-2.5 overflow-x-auto no-scrollbar">
@@ -486,6 +577,7 @@ export function PostalInputControl({
                 const label = stopLabel(stop);
                 const isNumeric = /^\d{6}$/.test(label);
                 const inCluster = clusterIds.has(`postal:${stop.id}`);
+                const region = getRegionForStop(stop.postalCode, stop.formattedAddress);
                 return (
                   <button
                     key={stop.id}
@@ -496,9 +588,17 @@ export function PostalInputControl({
                         ? 'bg-[#e76f51]/12 text-[#b8462a] ring-1 ring-[#e76f51]/30 font-semibold'
                         : 'bg-slate-900/[0.045] text-slate-700 hover:bg-slate-900/[0.09] font-medium'
                     } ${isNumeric ? 'font-mono tabular-nums' : 'max-w-[120px] truncate'}`}
-                    title={`Focus ${label}`}
+                    title={`Focus ${label} (${region.label})`}
                   >
-                    {inCluster && <Check className="w-3 h-3 text-[#c24c30] shrink-0" />}
+                    {inCluster ? (
+                      <Check className="w-3 h-3 text-[#c24c30] shrink-0" />
+                    ) : (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: region.color }}
+                        aria-hidden="true"
+                      />
+                    )}
                     <span className="truncate">{label}</span>
                   </button>
                 );
@@ -526,15 +626,22 @@ export function PostalInputControl({
           {/* Expandable Full Plotted List (Click row to jump, + button to toggle cluster) */}
           {listExpanded && (
             <div className="border-t border-slate-900/6 max-h-[42dvh] overflow-y-auto divide-y divide-slate-900/5">
-              {stops.map((stop) => {
+              {filteredStops.map((stop) => {
                 const label = stopLabel(stop);
                 const isNumeric = /^\d{6}$/.test(label);
                 const inCluster = clusterIds.has(`postal:${stop.id}`);
+                const region = getRegionForStop(stop.postalCode, stop.formattedAddress);
                 return (
                   <div
                     key={stop.id}
                     className="flex items-center gap-2 px-3.5 py-2 hover:bg-slate-900/[0.03] transition-colors"
                   >
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: inCluster ? '#e76f51' : region.color }}
+                      title={region.label}
+                      aria-hidden="true"
+                    />
                     <button
                       type="button"
                       onClick={() => onFocusStop(stop)}
@@ -548,7 +655,7 @@ export function PostalInputControl({
                         {label}
                       </div>
                       <p className="text-xs text-slate-500 truncate">
-                        {stop.formattedAddress}
+                        {region.label} · {stop.formattedAddress}
                       </p>
                     </button>
 
@@ -766,6 +873,15 @@ export function PostalInputControl({
                         </button>
                         <button
                           type="button"
+                          onClick={() => void handleShareList(list)}
+                          title="Share list link"
+                          aria-label={`Share ${list.name}`}
+                          className="p-1.5 text-slate-400 hover:text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer"
+                        >
+                          <Share2 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => handleEditPredefinedList(list)}
                           title="Edit list"
                           aria-label={`Edit ${list.name}`}
@@ -970,6 +1086,15 @@ export function PostalInputControl({
                     >
                       Open route
                       <ArrowUpRight className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleShareSavedRoute(cluster)}
+                      className="p-1.5 text-slate-400 hover:text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer"
+                      title="Share route link"
+                      aria-label={`Share ${cluster.name}`}
+                    >
+                      <Share2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                       type="button"

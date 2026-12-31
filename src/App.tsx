@@ -12,6 +12,8 @@ import {
 } from './types';
 import { buildFallbackLegs, haversineDistanceMeters, solveTspOrder } from './lib/geo';
 import { geocodeDirect, optimizeRouteDirect } from './lib/directApi';
+import { SgRegionKey } from './lib/regions';
+import { parseShareHash } from './lib/shareLink';
 import { PostalInputControl } from './components/PostalInputControl';
 import { ClusterTray } from './components/ClusterTray';
 import { RouteMap } from './components/RouteMap';
@@ -72,6 +74,7 @@ export default function App() {
     lng: number;
     seq: number;
   } | null>(null);
+  const [activeRegionFilter, setActiveRegionFilter] = useState<SgRegionKey | null>(null);
   const [fitRequestSeq, setFitRequestSeq] = useState(0);
   const [guideOpen, setGuideOpen] = useState(() => {
     try {
@@ -82,6 +85,7 @@ export default function App() {
   });
 
   const routeReqIdRef = useRef(0);
+  const didLoadShareRef = useRef(false);
 
   const handleCloseGuide = useCallback(() => {
     setGuideOpen(false);
@@ -259,6 +263,7 @@ export default function App() {
 
       setStops(found);
       setUnmatched(missing);
+      setActiveRegionFilter(null);
       // Clear any previous cluster route only if user re-plots from scratch? Keep non-matching out:
       const validIds = new Set(found.map((f) => `postal:${f.id}`));
       setClusterItems((prev) => {
@@ -285,9 +290,35 @@ export default function App() {
     setEntries([]);
     setStops([]);
     setUnmatched([]);
+    setActiveRegionFilter(null);
     setClusterItems([]);
     setOrderedClusterIds([]);
     setRoute(null);
+  };
+
+  const handleBulkAddClusterItems = (itemsToAdd: ClusterItem[]) => {
+    if (itemsToAdd.length === 0) {
+      showNotice('No pins inside selection');
+      return;
+    }
+    setClusterItems((prev) => {
+      const existingIds = new Set(prev.map((p) => p.id));
+      const newOnes = itemsToAdd.filter((it) => !existingIds.has(it.id));
+      if (newOnes.length === 0) {
+        showNotice(`All ${itemsToAdd.length} pins already in route`);
+        return prev;
+      }
+      const room = Math.max(0, 100 - prev.length);
+      if (room === 0) {
+        showNotice('Route limit is 100 stops');
+        return prev;
+      }
+      const added = newOnes.slice(0, room);
+      const next = [...prev, ...added];
+      showNotice(`Added ${added.length} stop${added.length === 1 ? '' : 's'} to route`);
+      void calculateClusterPath(next, travelMode, tripType);
+      return next;
+    });
   };
 
   const handleToggleClusterItem = (item: ClusterItem) => {
@@ -448,6 +479,50 @@ export default function App() {
     return ok;
   };
 
+  // Load shared Postal List (#list=...) or shared Route (#route=...) from URL hash on mount
+  useEffect(() => {
+    if (didLoadShareRef.current) return;
+    const shared = parseShareHash(window.location.hash);
+    if (!shared) return;
+    didLoadShareRef.current = true;
+    try {
+      window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}`);
+    } catch {
+      // Ignore history errors
+    }
+
+    if (shared.type === 'list') {
+      setGuideOpen(false);
+      setEntries([...shared.entries]);
+      showNotice(`Loaded shared list "${shared.name}"`);
+      void handlePlot(shared.entries);
+      return;
+    }
+
+    setGuideOpen(false);
+    setTravelMode(shared.travelMode);
+    setTripType(shared.tripType);
+    setClusterItems(shared.items);
+    const postalItems = shared.items.filter((i) => i.kind === 'postal');
+    if (postalItems.length > 0) {
+      setEntries(postalItems.map((i) => i.label));
+      setStops(
+        postalItems.map((i) => ({
+          id: i.id.replace(/^postal:/, ''),
+          postalCode: i.label,
+          query: i.label,
+          lat: i.lat,
+          lng: i.lng,
+          formattedAddress: i.subtitle || i.label,
+        }))
+      );
+    }
+    setFitRequestSeq((s) => s + 1);
+    showNotice(`Loaded shared route "${shared.name}"`);
+    void calculateClusterPath(shared.items, shared.travelMode, shared.tripType);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   return (
     <div className="fixed inset-0 overflow-hidden bg-[#fbf7e8]">
       <RouteMap
@@ -457,7 +532,9 @@ export default function App() {
         route={route}
         focusRequest={focusRequest}
         fitRequestSeq={fitRequestSeq}
+        activeRegionFilter={activeRegionFilter}
         onToggleClusterItem={handleToggleClusterItem}
+        onBulkAddClusterItems={handleBulkAddClusterItems}
         onSetClusterStart={handleSetClusterStart}
       />
 
@@ -491,6 +568,9 @@ export default function App() {
         onSavePredefinedList={handleSavePredefinedList}
         onDeletePredefinedList={handleDeletePredefinedList}
         onPlotPredefinedList={handlePlotPredefinedList}
+        activeRegionFilter={activeRegionFilter}
+        onRegionFilterChange={setActiveRegionFilter}
+        onNotify={showNotice}
         onOpenGuide={() => setGuideOpen(true)}
       />
 
@@ -516,6 +596,7 @@ export default function App() {
         onFocusItem={(item) =>
           setFocusRequest({ lat: item.lat, lng: item.lng, seq: Date.now() })
         }
+        onNotify={showNotice}
       />
 
       <div
