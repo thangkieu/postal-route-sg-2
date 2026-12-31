@@ -342,6 +342,17 @@ export function RouteMap({
       maxBounds: SINGAPORE_BOUNDS,
       maxBoundsViscosity: 0.7,
       zoomControl: false,
+      preferCanvas: true,
+      zoomSnap: 0,
+      zoomDelta: 1,
+      bounceAtZoomLimits: false,
+      zoomAnimation: true,
+      markerZoomAnimation: true,
+      fadeAnimation: true,
+      inertia: true,
+      inertiaDeceleration: 2400,
+      inertiaMaxSpeed: 1800,
+      easeLinearity: 0.2,
     });
 
     L.control.zoom({ position: 'bottomright' }).addTo(map);
@@ -382,7 +393,11 @@ export function RouteMap({
     tileLayerRef.current = L.tileLayer(styleSpec.url, {
       attribution: styleSpec.attribution,
       maxZoom: styleSpec.maxZoom,
-      detectRetina: true,
+      maxNativeZoom: styleSpec.maxZoom,
+      detectRetina: false,
+      updateWhenZooming: false,
+      updateWhenIdle: true,
+      keepBuffer: 4,
     }).addTo(map);
   }, [mapStyle]);
 
