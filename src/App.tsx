@@ -172,6 +172,7 @@ export default function App() {
             totalDurationMillis: data.durationMillis ?? 0,
             baselineDistanceMeters: null,
             pathCoords: data.pathCoords,
+            snappedPoints: data.snappedPoints,
             legs,
             source: data.source ?? 'osrm_route',
             travelMode: mode,
@@ -470,11 +471,20 @@ export default function App() {
     showNotice('List deleted');
   };
 
-  const handlePlotPredefinedList = async (list: PredefinedList): Promise<boolean> => {
-    setEntries([...list.entries]);
-    const ok = await handlePlot(list.entries);
+  const handlePlotPredefinedList = async (
+    list: PredefinedList,
+    subsetEntries?: string[]
+  ): Promise<boolean> => {
+    const target = subsetEntries ?? list.entries;
+    if (target.length === 0) return false;
+    setEntries([...target]);
+    const ok = await handlePlot(target);
     if (ok) {
-      showNotice(`Plotted ${list.name}`);
+      if (subsetEntries && subsetEntries.length < list.entries.length) {
+        showNotice(`Plotted ${subsetEntries.length} of ${list.entries.length} from ${list.name}`);
+      } else {
+        showNotice(`Plotted ${list.name}`);
+      }
     }
     return ok;
   };

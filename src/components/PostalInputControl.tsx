@@ -5,10 +5,12 @@ import {
   Bookmark,
   Check,
   ChevronDown,
+  ChevronLeft,
   ClipboardList,
   ClipboardPaste,
   CornerDownLeft,
   HelpCircle,
+  ListChecks,
   Loader2,
   MapPin,
   Pencil,
@@ -55,7 +57,10 @@ interface PostalInputControlProps {
   predefinedLists: PredefinedList[];
   onSavePredefinedList: (name: string, entries: string[], existingId?: string) => void;
   onDeletePredefinedList: (id: string) => void;
-  onPlotPredefinedList: (list: PredefinedList) => Promise<boolean>;
+  onPlotPredefinedList: (
+    list: PredefinedList,
+    subsetEntries?: string[]
+  ) => Promise<boolean>;
   activeRegionFilter: SgRegionKey | null;
   onRegionFilterChange: (region: SgRegionKey | null) => void;
   onNotify: (msg: string) => void;
@@ -95,6 +100,10 @@ export function PostalInputControl({
   const [editingListId, setEditingListId] = useState<string | null>(null);
   const [savingInlineOpen, setSavingInlineOpen] = useState(false);
   const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const [pickingListId, setPickingListId] = useState<string | null>(null);
+  const [pickedEntries, setPickedEntries] = useState<Set<string>>(() => new Set());
+  const [pickerFilter, setPickerFilter] = useState('');
+  const [lastPlottedListId, setLastPlottedListId] = useState<string | null>(null);
   const draftInputRef = useRef<HTMLInputElement | null>(null);
   const bulkTextareaRef = useRef<HTMLTextAreaElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -287,6 +296,9 @@ export function PostalInputControl({
     setEditingListId(null);
     setListNameDraft('');
     setSavingInlineOpen(false);
+    setPickingListId(null);
+    setPickerFilter('');
+    setLastPlottedListId(null);
     setListExpanded(false);
     onClearAll();
   };
@@ -320,16 +332,49 @@ export function PostalInputControl({
     setPanelOpen(true);
   };
 
-  const handleUseAndPlotPredefinedList = async (list: PredefinedList) => {
+  const handleUseAndPlotPredefinedList = async (
+    list: PredefinedList,
+    subsetEntries?: string[]
+  ) => {
     setSavedOpen(false);
     setListExpanded(false);
     setEditingListId(null);
     setListNameDraft('');
-    const ok = await onPlotPredefinedList(list);
+    const ok = await onPlotPredefinedList(list, subsetEntries);
     if (ok) {
+      setLastPlottedListId(list.id);
+      setPickingListId(null);
+      setPickerFilter('');
       setPanelOpen(false);
       setPasteNotice(null);
     }
+  };
+
+  const openSubsetPicker = (list: PredefinedList) => {
+    const activeEntrySet = new Set(entries.map((e) => e.trim().toLowerCase()));
+    const isCurrentlyLoadedList =
+      lastPlottedListId === list.id &&
+      stops.length > 0 &&
+      list.entries.some((e) => activeEntrySet.has(e.trim().toLowerCase()));
+    const initial = isCurrentlyLoadedList
+      ? list.entries.filter((e) => activeEntrySet.has(e.trim().toLowerCase()))
+      : list.entries;
+    setPickedEntries(new Set(initial));
+    setPickerFilter('');
+    setPickingListId(list.id);
+    setInputMode('lists');
+    setSavedOpen(false);
+    setListExpanded(false);
+    setPanelOpen(true);
+  };
+
+  const togglePickedEntry = (value: string) => {
+    setPickedEntries((prev) => {
+      const next = new Set(prev);
+      if (next.has(value)) next.delete(value);
+      else next.add(value);
+      return next;
+    });
   };
 
   const handleShareList = async (list: PredefinedList) => {
@@ -373,6 +418,23 @@ export function PostalInputControl({
   const remainingCount = Math.max(0, filteredStops.length - 3);
   const hasPlotted = stops.length > 0;
   const totalDraftCount = entries.filter((e) => e.trim()).length + (draft.trim() ? 1 : 0);
+  const pickingList = pickingListId
+    ? predefinedLists.find((l) => l.id === pickingListId) ?? null
+    : null;
+  const activePlottedList = lastPlottedListId
+    ? predefinedLists.find((l) => l.id === lastPlottedListId) ?? null
+    : null;
+  const normalizedPickerFilter = pickerFilter.trim().toLowerCase();
+  const visiblePickerEntries = pickingList
+    ? normalizedPickerFilter
+      ? pickingList.entries.filter((e) =>
+          e.toLowerCase().includes(normalizedPickerFilter)
+        )
+      : pickingList.entries
+    : [];
+  const pickedOrderedEntries = pickingList
+    ? pickingList.entries.filter((e) => pickedEntries.has(e))
+    : [];
 
   return (
     <div
@@ -626,6 +688,21 @@ export function PostalInputControl({
           {/* Expandable Full Plotted List (Click row to jump, + button to toggle cluster) */}
           {listExpanded && (
             <div className="border-t border-slate-900/6 max-h-[42dvh] overflow-y-auto divide-y divide-slate-900/5">
+              {activePlottedList && (
+                <div className="flex items-center justify-between gap-2 px-3.5 py-2 bg-slate-50/90">
+                  <span className="text-xs text-slate-600 truncate tabular-nums">
+                    From <strong className="text-slate-800">{activePlottedList.name}</strong> ({stops.length}/{activePlottedList.entries.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openSubsetPicker(activePlottedList)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-[#e76f51]/12 hover:bg-[#e76f51]/20 text-[#c24c30] text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ListChecks className="w-3 h-3" />
+                    <span>Pick stops</span>
+                  </button>
+                </div>
+              )}
               {filteredStops.map((stop) => {
                 const label = stopLabel(stop);
                 const isNumeric = /^\d{6}$/.test(label);
@@ -710,7 +787,10 @@ export function PostalInputControl({
             <div className="flex-1 grid grid-cols-3 gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-xl">
               <button
                 type="button"
-                onClick={() => setInputMode('single')}
+                onClick={() => {
+                  setPickingListId(null);
+                  setInputMode('single');
+                }}
                 className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer ${
                   inputMode === 'single'
                     ? 'bg-white text-slate-900 shadow-sm'
@@ -721,7 +801,10 @@ export function PostalInputControl({
               </button>
               <button
                 type="button"
-                onClick={() => setInputMode('bulk')}
+                onClick={() => {
+                  setPickingListId(null);
+                  setInputMode('bulk');
+                }}
                 className={`py-1.5 text-xs font-semibold rounded-[10px] transition-all cursor-pointer ${
                   inputMode === 'bulk'
                     ? 'bg-white text-slate-900 shadow-sm'
@@ -816,7 +899,120 @@ export function PostalInputControl({
             </div>
           )}
 
-          {inputMode === 'lists' && (
+          {inputMode === 'lists' && pickingList && (
+            <div className="px-3.5 pb-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPickingListId(null);
+                    setPickerFilter('');
+                  }}
+                  className="inline-flex items-center gap-1 min-w-0 text-left text-sm font-semibold text-slate-900 hover:text-[#c24c30] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{pickingList.name}</span>
+                </button>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPickedEntries(new Set(pickingList.entries))}
+                    className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.06] transition-colors cursor-pointer"
+                  >
+                    All
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPickedEntries(new Set())}
+                    className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.06] transition-colors cursor-pointer"
+                  >
+                    None
+                  </button>
+                </div>
+              </div>
+
+              {pickingList.entries.length > 6 && (
+                <div className="flex items-center gap-2 px-3 h-9 bg-slate-100/90 focus-within:bg-white rounded-xl ring-1 ring-slate-900/6 focus-within:ring-2 focus-within:ring-[#e76f51] transition-all">
+                  <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <input
+                    type="text"
+                    value={pickerFilter}
+                    onChange={(e) => setPickerFilter(e.target.value)}
+                    placeholder="Filter postal code or address..."
+                    className="flex-1 min-w-0 bg-transparent text-base text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  />
+                  {pickerFilter && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerFilter('')}
+                      className="p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+                      aria-label="Clear filter"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <ul className="max-h-[34dvh] overflow-y-auto space-y-1">
+                {visiblePickerEntries.map((val) => {
+                  const checked = pickedEntries.has(val);
+                  const region = getRegionForStop(val);
+                  const isNumeric = /^\d{6}$/.test(val.trim());
+                  return (
+                    <li key={val}>
+                      <button
+                        type="button"
+                        onClick={() => togglePickedEntry(val)}
+                        aria-pressed={checked}
+                        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors cursor-pointer ${
+                          checked
+                            ? 'bg-[#e76f51]/[0.08] hover:bg-[#e76f51]/[0.13]'
+                            : 'bg-slate-50/70 hover:bg-slate-100/90 opacity-65'
+                        }`}
+                      >
+                        <span
+                          className={`flex items-center justify-center w-4.5 h-4.5 rounded-md ring-1 transition-colors shrink-0 ${
+                            checked
+                              ? 'bg-[#e76f51] ring-[#e76f51] text-white'
+                              : 'bg-white ring-slate-300 text-transparent'
+                          }`}
+                        >
+                          <Check className="w-3 h-3 stroke-[3]" />
+                        </span>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: region.color }}
+                          aria-hidden="true"
+                        />
+                        <span
+                          className={`flex-1 min-w-0 text-sm text-slate-900 truncate ${
+                            isNumeric ? 'font-mono font-medium tabular-nums' : ''
+                          }`}
+                        >
+                          {val}
+                        </span>
+                        <span className="text-[11px] text-slate-400 shrink-0">
+                          {region.label}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+                {visiblePickerEntries.length === 0 && (
+                  <li className="py-4 text-center text-xs text-slate-500">
+                    No matches for "{pickerFilter}"
+                  </li>
+                )}
+              </ul>
+
+              <p className="text-[11px] text-slate-500">
+                Only plots checked stops — your saved list stays unchanged.
+              </p>
+            </div>
+          )}
+
+          {inputMode === 'lists' && !pickingList && (
             <div className="px-3.5 pb-2.5 space-y-2.5">
               {entries.length > 0 && (
                 <form onSubmit={handleSaveCurrentAsList} className="flex items-center gap-1.5">
@@ -846,57 +1042,78 @@ export function PostalInputControl({
                   </p>
                 </div>
               ) : (
-                <ul className="max-h-[34dvh] overflow-y-auto space-y-1.5">
+                <ul className="max-h-[34dvh] overflow-y-auto space-y-2">
                   {predefinedLists.map((list) => (
                     <li
                       key={list.id}
-                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/90 ring-1 ring-slate-900/5 hover:bg-slate-100/80 transition-colors"
+                      className="px-3 py-2.5 rounded-xl bg-slate-50/90 ring-1 ring-slate-900/5 space-y-2"
                     >
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
-                          {list.name}
-                        </p>
-                        <p className="text-xs text-slate-500 truncate tabular-nums">
-                          {list.entries.length} {list.entries.length === 1 ? 'stop' : 'stops'} ·{' '}
-                          {list.entries.slice(0, 3).join(', ')}
-                          {list.entries.length > 3 ? '…' : ''}
-                        </p>
+                      <div className="flex items-start justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openSubsetPicker(list)}
+                          className="min-w-0 flex-1 text-left cursor-pointer group"
+                        >
+                          <p className="text-sm font-semibold text-slate-900 group-hover:text-[#c24c30] transition-colors truncate">
+                            {list.name}
+                          </p>
+                          <p className="text-xs text-slate-500 truncate tabular-nums">
+                            {list.entries.length} {list.entries.length === 1 ? 'stop' : 'stops'} ·{' '}
+                            {list.entries.slice(0, 3).join(', ')}
+                            {list.entries.length > 3 ? '…' : ''}
+                          </p>
+                        </button>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void handleShareList(list)}
+                            title="Share list link"
+                            aria-label={`Share ${list.name}`}
+                            className="p-1.5 text-slate-400 hover:text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEditPredefinedList(list)}
+                            title="Edit list"
+                            aria-label={`Edit ${list.name}`}
+                            className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (lastPlottedListId === list.id) setLastPlottedListId(null);
+                              onDeletePredefinedList(list.id);
+                            }}
+                            title="Delete list"
+                            aria-label={`Delete ${list.name}`}
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => openSubsetPicker(list)}
+                          disabled={geocoding}
+                          className="flex-1 inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-lg bg-white ring-1 ring-slate-900/10 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                        >
+                          <ListChecks className="w-3.5 h-3.5 text-[#c24c30]" />
+                          <span>Pick stops</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => void handleUseAndPlotPredefinedList(list)}
                           disabled={geocoding}
-                          className="h-7 px-2.5 rounded-lg bg-[#e76f51] hover:bg-[#cf5639] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
+                          className="flex-1 h-8 px-2.5 rounded-lg bg-[#e76f51] hover:bg-[#cf5639] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-45 whitespace-nowrap"
                         >
-                          Load & plot
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleShareList(list)}
-                          title="Share list link"
-                          aria-label={`Share ${list.name}`}
-                          className="p-1.5 text-slate-400 hover:text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleEditPredefinedList(list)}
-                          title="Edit list"
-                          aria-label={`Edit ${list.name}`}
-                          className="p-1.5 text-slate-400 hover:text-slate-800 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeletePredefinedList(list.id)}
-                          title="Delete list"
-                          aria-label={`Delete ${list.name}`}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          Plot all ({list.entries.length})
                         </button>
                       </div>
                     </li>
@@ -989,50 +1206,90 @@ export function PostalInputControl({
           )}
 
           {/* Footer CTA */}
-          <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-900/6 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
-                {totalDraftCount} {totalDraftCount === 1 ? 'location' : 'locations'}
+          {inputMode === 'lists' && pickingList ? (
+            <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-900/6 flex items-center justify-between gap-2">
+              <span className="text-xs text-slate-600 font-medium tabular-nums whitespace-nowrap">
+                {pickedOrderedEntries.length} of {pickingList.entries.length} selected
               </span>
-              {entries.length > 0 && inputMode !== 'lists' && !savingInlineOpen && (
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => setSavingInlineOpen(true)}
-                  className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-                  title="Save as reusable postal list"
-                >
-                  <ClipboardList className="w-3.5 h-3.5" />
-                  <span>{editingListId ? 'Update list' : 'Save as list'}</span>
-                </button>
-              )}
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              {(entries.length > 0 || hasPlotted) && (
-                <button
-                  type="button"
-                  onClick={handleClear}
+                  onClick={() => {
+                    setPickingListId(null);
+                    setPickerFilter('');
+                  }}
                   className="px-3 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-900/[0.05] rounded-xl transition-colors cursor-pointer"
                 >
-                  Clear
+                  Cancel
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void handleSubmitPlot()}
-                disabled={geocoding || totalDraftCount === 0}
-                className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] rounded-xl shadow-[0_4px_12px_-2px_rgba(231,111,81,0.45)] hover:from-[#ec7f63] hover:to-[#cf5639] disabled:opacity-45 disabled:shadow-none transition-all cursor-pointer whitespace-nowrap"
-              >
-                {geocoding ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    Plotting...
-                  </>
-                ) : (
-                  'Plot'
-                )}
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleUseAndPlotPredefinedList(
+                      pickingList,
+                      pickedOrderedEntries
+                    )
+                  }
+                  disabled={geocoding || pickedOrderedEntries.length === 0}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] rounded-xl shadow-[0_4px_12px_-2px_rgba(231,111,81,0.45)] hover:from-[#ec7f63] hover:to-[#cf5639] disabled:opacity-45 disabled:shadow-none transition-all cursor-pointer whitespace-nowrap"
+                >
+                  {geocoding ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Plotting...
+                    </>
+                  ) : (
+                    `Plot selected (${pickedOrderedEntries.length})`
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <div className="px-4 py-3 bg-slate-50/80 border-t border-slate-900/6 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-xs text-slate-500 tabular-nums whitespace-nowrap">
+                  {totalDraftCount} {totalDraftCount === 1 ? 'location' : 'locations'}
+                </span>
+                {entries.length > 0 && inputMode !== 'lists' && !savingInlineOpen && (
+                  <button
+                    type="button"
+                    onClick={() => setSavingInlineOpen(true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-semibold text-[#c24c30] hover:bg-[#e76f51]/10 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    title="Save as reusable postal list"
+                  >
+                    <ClipboardList className="w-3.5 h-3.5" />
+                    <span>{editingListId ? 'Update list' : 'Save as list'}</span>
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {(entries.length > 0 || hasPlotted) && (
+                  <button
+                    type="button"
+                    onClick={handleClear}
+                    className="px-3 py-1.5 text-sm font-medium text-slate-500 hover:text-slate-800 hover:bg-slate-900/[0.05] rounded-xl transition-colors cursor-pointer"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleSubmitPlot()}
+                  disabled={geocoding || totalDraftCount === 0}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 text-sm font-semibold text-white bg-gradient-to-b from-[#e76f51] to-[#cf5639] rounded-xl shadow-[0_4px_12px_-2px_rgba(231,111,81,0.45)] hover:from-[#ec7f63] hover:to-[#cf5639] disabled:opacity-45 disabled:shadow-none transition-all cursor-pointer whitespace-nowrap"
+                >
+                  {geocoding ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Plotting...
+                    </>
+                  ) : (
+                    'Plot'
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

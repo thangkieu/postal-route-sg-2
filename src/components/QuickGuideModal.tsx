@@ -9,7 +9,7 @@ const GUIDE_STEPS = [
   {
     icon: MapPin,
     title: 'Plot or reuse a postal list',
-    body: 'Enter HDB blocks or 6-digit postal codes, paste a whole WhatsApp list, or save a reusable set with Save as list under Lists to Load & plot anytime.',
+    body: 'Enter HDB blocks or 6-digit postal codes, paste a whole WhatsApp list, or save a reusable set under Lists—use Plot all or Pick stops to show only what is available.',
   },
   {
     icon: Route,

@@ -56,6 +56,7 @@ export interface OptimizedRouteData {
   totalDurationMillis: number;
   baselineDistanceMeters: number | null;
   pathCoords: [number, number][]; // [lat, lng][]
+  snappedPoints?: [number, number][]; // [lat, lng][] aligned with orderedStopIds
   legs: RouteLegSummary[];
   source: 'osrm_trip' | 'osrm_route' | 'straight_fallback';
   travelMode: TravelModeKey;

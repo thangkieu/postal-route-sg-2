@@ -40,6 +40,69 @@ const SINGAPORE_BOUNDS: [[number, number], [number, number]] = [
 ];
 
 const TRANSIT_RADIUS_OPTIONS = [300, 500, 800, 1200] as const;
+const MAP_PREFS_KEY = 'postalroute_sg_map_prefs_v1';
+
+interface SavedMapPrefs {
+  mapStyle: MapStyleKey;
+  showSheltered: boolean;
+  showTransit: boolean;
+  transitRadius: number;
+  showMrt: boolean;
+  showBus: boolean;
+}
+
+const DEFAULT_MAP_PREFS: SavedMapPrefs = {
+  mapStyle: 'onemap_default',
+  showSheltered: false,
+  showTransit: false,
+  transitRadius: 500,
+  showMrt: true,
+  showBus: true,
+};
+
+function loadMapPrefs(): SavedMapPrefs {
+  try {
+    const raw = localStorage.getItem(MAP_PREFS_KEY);
+    if (!raw) return DEFAULT_MAP_PREFS;
+    const parsed = JSON.parse(raw) as Partial<SavedMapPrefs>;
+    const validStyle = MAP_STYLE_OPTIONS.some((o) => o.key === parsed.mapStyle)
+      ? (parsed.mapStyle as MapStyleKey)
+      : DEFAULT_MAP_PREFS.mapStyle;
+    const validRadius = (TRANSIT_RADIUS_OPTIONS as readonly number[]).includes(
+      parsed.transitRadius as number
+    )
+      ? (parsed.transitRadius as number)
+      : DEFAULT_MAP_PREFS.transitRadius;
+    return {
+      mapStyle: validStyle,
+      showSheltered:
+        typeof parsed.showSheltered === 'boolean'
+          ? parsed.showSheltered
+          : DEFAULT_MAP_PREFS.showSheltered,
+      showTransit:
+        typeof parsed.showTransit === 'boolean'
+          ? parsed.showTransit
+          : DEFAULT_MAP_PREFS.showTransit,
+      transitRadius: validRadius,
+      showMrt:
+        typeof parsed.showMrt === 'boolean'
+          ? parsed.showMrt
+          : DEFAULT_MAP_PREFS.showMrt,
+      showBus:
+        typeof parsed.showBus === 'boolean'
+          ? parsed.showBus
+          : DEFAULT_MAP_PREFS.showBus,
+    };
+  } catch {
+    return DEFAULT_MAP_PREFS;
+  }
+}
+
+function approxMetersBetween(a: [number, number], b: [number, number]): number {
+  const dx = (b[1] - a[1]) * 111320 * Math.cos((a[0] * Math.PI) / 180);
+  const dy = (b[0] - a[0]) * 110540;
+  return Math.hypot(dx, dy);
+}
 
 function escapeHtml(text: string): string {
   return text
@@ -102,6 +165,7 @@ export function RouteMap({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const routeHaloLayerRef = useRef<L.Polyline | null>(null);
   const routeLayerRef = useRef<L.Polyline | null>(null);
+  const routeConnectorsLayerRef = useRef<L.LayerGroup | null>(null);
   const shelteredLayerRef = useRef<L.LayerGroup | null>(null);
   const shelteredReqIdRef = useRef(0);
   const transitLayerRef = useRef<L.LayerGroup | null>(null);
@@ -110,22 +174,39 @@ export function RouteMap({
   const lastFittedKeyRef = useRef<string>('');
   const queryPointsRef = useRef<Array<{ lat: number; lng: number; postalCode: string }>>([]);
 
-  const [mapStyle, setMapStyle] = useState<MapStyleKey>('onemap_default');
-  const [showSheltered, setShowSheltered] = useState(false);
+  const [initialPrefs] = useState<SavedMapPrefs>(() => loadMapPrefs());
+  const [mapStyle, setMapStyle] = useState<MapStyleKey>(initialPrefs.mapStyle);
+  const [showSheltered, setShowSheltered] = useState(initialPrefs.showSheltered);
   const [shelteredLoading, setShelteredLoading] = useState(false);
   const [shelteredCount, setShelteredCount] = useState<number>(0);
   const [shelteredNeedsZoom, setShelteredNeedsZoom] = useState(false);
   const [shelteredError, setShelteredError] = useState<string | null>(null);
 
-  const [showTransit, setShowTransit] = useState(false);
-  const [transitRadius, setTransitRadius] = useState<number>(500);
-  const [showMrt, setShowMrt] = useState(true);
-  const [showBus, setShowBus] = useState(true);
+  const [showTransit, setShowTransit] = useState(initialPrefs.showTransit);
+  const [transitRadius, setTransitRadius] = useState<number>(initialPrefs.transitRadius);
+  const [showMrt, setShowMrt] = useState(initialPrefs.showMrt);
+  const [showBus, setShowBus] = useState(initialPrefs.showBus);
   const [transitLoading, setTransitLoading] = useState(false);
   const [transitError, setTransitError] = useState<string | null>(null);
   const [transitStations, setTransitStations] = useState<TransitItem[]>([]);
   const [transitBusStops, setTransitBusStops] = useState<TransitItem[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
+
+  useEffect(() => {
+    try {
+      const prefs: SavedMapPrefs = {
+        mapStyle,
+        showSheltered,
+        showTransit,
+        transitRadius,
+        showMrt,
+        showBus,
+      };
+      localStorage.setItem(MAP_PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [mapStyle, showSheltered, showTransit, transitRadius, showMrt, showBus]);
   const [lassoMode, setLassoMode] = useState(false);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }>>([]);
   const isDrawingLassoRef = useRef(false);
@@ -278,6 +359,7 @@ export function RouteMap({
       tileLayerRef.current = null;
       routeHaloLayerRef.current = null;
       routeLayerRef.current = null;
+      routeConnectorsLayerRef.current = null;
       shelteredLayerRef.current = null;
       transitLayerRef.current = null;
       markersLayerRef.current = null;
@@ -504,15 +586,22 @@ export function RouteMap({
       map.removeLayer(routeLayerRef.current);
       routeLayerRef.current = null;
     }
+    if (routeConnectorsLayerRef.current) {
+      routeConnectorsLayerRef.current.clearLayers();
+      map.removeLayer(routeConnectorsLayerRef.current);
+      routeConnectorsLayerRef.current = null;
+    }
 
     if (!route || route.pathCoords.length < 2) return;
 
     const isDashed = route.source === 'straight_fallback';
     const isNight = mapStyle === 'onemap_night';
+    const coreColor = isNight ? '#f4977f' : '#e76f51';
+    const haloColor = isNight ? '#0f172a' : '#ffffff';
 
     if (!isDashed) {
       routeHaloLayerRef.current = L.polyline(route.pathCoords, {
-        color: isNight ? '#0f172a' : '#ffffff',
+        color: haloColor,
         weight: 9,
         opacity: 0.78,
         lineJoin: 'round',
@@ -521,14 +610,54 @@ export function RouteMap({
     }
 
     routeLayerRef.current = L.polyline(route.pathCoords, {
-      color: isNight ? '#f4977f' : '#e76f51',
+      color: coreColor,
       weight: isDashed ? 3 : 4.5,
       opacity: isDashed ? 0.8 : 0.96,
       dashArray: isDashed ? '8 8' : undefined,
       lineJoin: 'round',
       lineCap: 'round',
     }).addTo(map);
-  }, [route, mapStyle]);
+
+    // Connect each pin to its snapped road/footpath point when OSRM snaps off the building center
+    if (!isDashed && Array.isArray(route.snappedPoints) && route.snappedPoints.length > 0) {
+      const connectors = L.layerGroup().addTo(map);
+      routeConnectorsLayerRef.current = connectors;
+      route.orderedStopIds.forEach((id, idx) => {
+        const item = clusterById[id];
+        const snapped = route.snappedPoints?.[idx];
+        if (!item || !snapped) return;
+        const pinPt: [number, number] = [item.lat, item.lng];
+        if (approxMetersBetween(pinPt, snapped) < 5) return;
+
+        L.polyline([pinPt, snapped], {
+          color: haloColor,
+          weight: 5,
+          opacity: 0.72,
+          dashArray: '3 6',
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(connectors);
+
+        L.polyline([pinPt, snapped], {
+          color: coreColor,
+          weight: 2.25,
+          opacity: 0.92,
+          dashArray: '3 6',
+          lineCap: 'round',
+          interactive: false,
+        }).addTo(connectors);
+
+        L.circleMarker(snapped, {
+          radius: 3.5,
+          color: haloColor,
+          weight: 1.5,
+          fillColor: coreColor,
+          fillOpacity: 1,
+          interactive: false,
+        }).addTo(connectors);
+      });
+    }
+  }, [route, mapStyle, clusterById]);
 
   // Render postal/address pins + any selected cluster items that aren't in plotted stops/overlay
   useEffect(() => {

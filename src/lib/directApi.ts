@@ -24,6 +24,7 @@ export interface DirectRouteResult {
   distanceMeters?: number;
   durationMillis?: number;
   pathCoords?: [number, number][];
+  snappedPoints?: [number, number][];
   legs?: Array<{ distanceMeters: number; durationMillis: number }>;
 }
 
@@ -359,7 +360,11 @@ export async function optimizeRouteDirect(params: {
 
         const data = (await resp.json()) as {
           code?: string;
-          waypoints?: Array<{ waypoint_index?: number }>;
+          waypoints?: Array<{
+            waypoint_index?: number;
+            trips_index?: number;
+            location?: [number, number];
+          }>;
           trips?: Array<{
             distance?: number;
             duration?: number;
@@ -372,14 +377,33 @@ export async function optimizeRouteDirect(params: {
         if (data.code !== 'Ok' || !trip || !Array.isArray(data.waypoints)) {
           continue;
         }
+        // Only accept single-trip solutions so waypoint_index maps cleanly to ordered stops
+        if ((data.trips?.length ?? 0) > 1) {
+          continue;
+        }
 
-        const orderIndices = Array<number>(points.length).fill(0);
+        const orderIndices = Array<number>(points.length).fill(-1);
+        const snappedPoints: [number, number][] = points.map((p) => [p.lat, p.lng]);
         data.waypoints.forEach((wp, origIdx) => {
           const pos = typeof wp.waypoint_index === 'number' ? wp.waypoint_index : origIdx;
           if (pos >= 0 && pos < points.length) {
             orderIndices[pos] = origIdx;
+            if (
+              Array.isArray(wp.location) &&
+              wp.location.length === 2 &&
+              Number.isFinite(wp.location[0]) &&
+              Number.isFinite(wp.location[1])
+            ) {
+              snappedPoints[pos] = [wp.location[1], wp.location[0]];
+            }
           }
         });
+        const hasValidOrder =
+          orderIndices.every((idx) => idx >= 0) &&
+          new Set(orderIndices).size === points.length;
+        if (!hasValidOrder) {
+          continue;
+        }
 
         const pathCoords: [number, number][] = (trip.geometry?.coordinates ?? []).map(
           ([lng, lat]) => [lat, lng]
@@ -392,6 +416,7 @@ export async function optimizeRouteDirect(params: {
           distanceMeters: Math.round(trip.distance ?? 0),
           durationMillis: Math.round((trip.duration ?? 0) * 1000),
           pathCoords,
+          snappedPoints,
           legs: (trip.legs ?? []).map((leg) => ({
             distanceMeters: Math.round(leg.distance ?? 0),
             durationMillis: Math.round((leg.duration ?? 0) * 1000),
@@ -415,6 +440,7 @@ export async function optimizeRouteDirect(params: {
 
       const data = (await resp.json()) as {
         code?: string;
+        waypoints?: Array<{ location?: [number, number] }>;
         routes?: Array<{
           distance?: number;
           duration?: number;
@@ -429,6 +455,18 @@ export async function optimizeRouteDirect(params: {
       const pathCoords: [number, number][] = (route.geometry?.coordinates ?? []).map(
         ([lng, lat]) => [lat, lng]
       );
+      const snappedPoints: [number, number][] = points.map((p, i) => {
+        const loc = data.waypoints?.[i]?.location;
+        if (
+          Array.isArray(loc) &&
+          loc.length === 2 &&
+          Number.isFinite(loc[0]) &&
+          Number.isFinite(loc[1])
+        ) {
+          return [loc[1], loc[0]];
+        }
+        return [p.lat, p.lng];
+      });
 
       return {
         available: true,
@@ -437,6 +475,7 @@ export async function optimizeRouteDirect(params: {
         distanceMeters: Math.round(route.distance ?? 0),
         durationMillis: Math.round((route.duration ?? 0) * 1000),
         pathCoords,
+        snappedPoints,
         legs: (route.legs ?? []).map((leg) => ({
           distanceMeters: Math.round(leg.distance ?? 0),
           durationMillis: Math.round((leg.duration ?? 0) * 1000),
