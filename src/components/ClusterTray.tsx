@@ -273,7 +273,7 @@ export function ClusterTray({
               onChange={(e) => setSaveName(e.target.value)}
               placeholder="Route name (e.g. Jurong Run A)"
               autoFocus
-              className="flex-1 min-w-0 px-3 py-2 text-sm bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all"
+              className="flex-1 min-w-0 px-3 py-2 text-base bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all"
             />
             <button
               type="submit"

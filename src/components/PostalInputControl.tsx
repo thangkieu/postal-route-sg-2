@@ -768,7 +768,7 @@ export function PostalInputControl({
                   onKeyDown={handleDraftKeyDown}
                   onPaste={handleDraftPaste}
                   placeholder="Postal code, address, or paste list..."
-                  className="flex-1 min-w-0 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                  className="flex-1 min-w-0 bg-transparent text-base text-slate-900 placeholder:text-slate-400 focus:outline-none"
                 />
                 <button
                   type="button"
@@ -796,7 +796,7 @@ export function PostalInputControl({
                 onChange={(e) => setBulkText(e.target.value)}
                 rows={4}
                 placeholder={'Paste WhatsApp, email, or Excel list:\nMdm Tan - Blk 287B Jurong East St 21 S(602287)\nMr Lim - 650309 (no chilli)\nBlk 310 Bukit Batok St 32'}
-                className="w-full px-3 py-2 text-xs leading-relaxed bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all resize-none text-slate-900 placeholder:text-slate-400"
+                className="w-full px-3 py-2 text-base leading-relaxed bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all resize-none text-slate-900 placeholder:text-slate-400"
               />
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-500 truncate">
@@ -827,7 +827,7 @@ export function PostalInputControl({
                     placeholder={
                       editingListId ? 'Update list name...' : 'Name current list (e.g. Mon AM)'
                     }
-                    className="flex-1 min-w-0 px-3 h-9 text-xs bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all text-slate-900 placeholder:text-slate-400"
+                    className="flex-1 min-w-0 px-3 h-9 text-base bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all text-slate-900 placeholder:text-slate-400"
                   />
                   <button
                     type="submit"
@@ -933,7 +933,7 @@ export function PostalInputControl({
                         draftInputRef.current?.focus();
                       }
                     }}
-                    className={`flex-1 min-w-0 bg-transparent py-1 text-sm text-slate-900 focus:outline-none ${
+                    className={`flex-1 min-w-0 bg-transparent py-1 text-base text-slate-900 focus:outline-none ${
                       /^\d{6}$/.test(val.trim()) ? 'font-mono font-medium tabular-nums' : ''
                     }`}
                   />
@@ -969,11 +969,11 @@ export function PostalInputControl({
                 onChange={(e) => setListNameDraft(e.target.value)}
                 placeholder="List name (e.g. Jurong AM)"
                 autoFocus
-                className="flex-1 min-w-0 px-3 h-8.5 text-xs bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all text-slate-900 placeholder:text-slate-400"
+                className="flex-1 min-w-0 px-3 h-9 text-base bg-slate-100/90 focus:bg-white rounded-xl ring-1 ring-slate-900/6 focus:outline-none focus:ring-2 focus:ring-[#e76f51] transition-all text-slate-900 placeholder:text-slate-400"
               />
               <button
                 type="submit"
-                className="h-8.5 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="h-9 px-3 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
                 {editingListId ? 'Update' : 'Save'}
               </button>
