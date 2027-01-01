@@ -611,7 +611,7 @@ export function RouteMap({
 
     const isDashed = route.source === 'straight_fallback';
     const isNight = mapStyle === 'onemap_night';
-    const coreColor = isNight ? '#f4977f' : '#e76f51';
+    const coreColor = isNight ? '#7bbac2' : '#2a5674';
     const haloColor = isNight ? '#0f172a' : '#ffffff';
 
     if (!isDashed) {
@@ -708,10 +708,10 @@ export function RouteMap({
           className: 'pr-div-icon',
           html: `<div class="pr-pin-wrap pr-pin-selected" style="width:36px;height:46px;">
             <svg width="36" height="46" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <ellipse cx="18" cy="43" rx="9" ry="3" fill="rgba(231,111,81,0.36)"/>
+              <ellipse cx="18" cy="43" rx="9" ry="3" fill="rgba(42,86,116,0.36)"/>
               <ellipse cx="18" cy="43" rx="4.5" ry="1.6" fill="rgba(15,23,42,0.36)"/>
-              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="#e76f51" stroke="#ffffff" stroke-width="2.5"/>
-              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="#f1947b" fill-opacity="0.55"/>
+              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="#2a5674" stroke="#ffffff" stroke-width="2.5"/>
+              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="#5a9baa" fill-opacity="0.55"/>
               <text x="18" y="18" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700">${orderIdx + 1}</text>
             </svg>
           </div>`,
@@ -794,6 +794,7 @@ export function RouteMap({
       road?: string;
       services?: string[];
       sheltered?: boolean;
+      wheelchair?: boolean;
       nearestStopCode?: string;
       nearestDistanceMeters?: number;
     }) => {
@@ -801,9 +802,9 @@ export function RouteMap({
       const orderIdx = clusterOrderIndexById[bus.clusterId];
       const isSelected = orderIdx !== undefined;
 
-      const bg = isSelected ? '#e76f51' : isNight ? '#38bdf8' : '#0284c7';
+      const bg = isSelected ? '#3f798e' : isNight ? '#38bdf8' : '#0284c7';
       const fg = isSelected ? '#ffffff' : isNight ? '#0c4a6e' : '#ffffff';
-      const ring = isSelected ? 'box-shadow:0 0 0 2px #e76f51, 0 2px 6px rgba(15,23,42,0.34);' : 'box-shadow:0 1px 4px rgba(15,23,42,0.28);';
+      const ring = isSelected ? 'box-shadow:0 0 0 2px #3f798e, 0 2px 6px rgba(15,23,42,0.34);' : 'box-shadow:0 1px 4px rgba(15,23,42,0.28);';
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
@@ -826,11 +827,83 @@ export function RouteMap({
       const marker = L.marker([bus.lat, bus.lng], {
         icon,
         zIndexOffset: isSelected ? 880 : 60,
-        title: `${bus.ref ? `Bus Stop ${bus.ref}: ${bus.name}` : bus.name} (tap to ${isSelected ? 'remove' : 'add'})`,
+        title: `${bus.ref ? `Bus Stop ${bus.ref}: ${bus.name}` : bus.name} (tap for details)`,
       }).addTo(layer);
 
-      marker.on('click', () => {
-        onToggleClusterRef.current(clusterItem);
+      const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+        `${bus.lat.toFixed(6)},${bus.lng.toFixed(6)}`
+      )}&travelmode=walking`;
+
+      const popupEl = document.createElement('div');
+      popupEl.style.minWidth = '210px';
+      popupEl.style.maxWidth = '260px';
+
+      const codeBadge = bus.ref
+        ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;background:#e0f2fe;color:#0369a1;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;letter-spacing:0.02em;flex-shrink:0;">${escapeHtml(bus.ref)}</span>`
+        : '';
+
+      const metaParts: string[] = [];
+      if (bus.sheltered) metaParts.push('Sheltered');
+      if (bus.wheelchair) metaParts.push('Wheelchair OK');
+      if (typeof bus.nearestDistanceMeters === 'number' && bus.nearestStopCode) {
+        metaParts.push(`${bus.nearestDistanceMeters}m from ${escapeHtml(bus.nearestStopCode)}`);
+      }
+      const metaHtml =
+        metaParts.length > 0
+          ? `<div style="margin-top:6px;font-size:11px;color:#64748b;line-height:1.35;">${metaParts.join(' · ')}</div>`
+          : '';
+
+      const servicesHtml =
+        bus.services && bus.services.length > 0
+          ? `<div style="margin-top:8px;">
+              <div style="font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;letter-spacing:0.04em;margin-bottom:4px;">Buses</div>
+              <div style="display:flex;flex-wrap:wrap;gap:4px;">${bus.services
+                .map(
+                  (svc) =>
+                    `<span style="display:inline-flex;align-items:center;padding:2px 6px;border-radius:6px;background:#f1f5f9;color:#0f172a;font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:600;">${escapeHtml(svc)}</span>`
+                )
+                .join('')}</div>
+            </div>`
+          : `<div style="margin-top:8px;font-size:11px;color:#94a3b8;">Bus numbers not listed in map data.</div>`;
+
+      popupEl.innerHTML = `
+        <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-right:18px;">
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              ${codeBadge}
+              <span style="font-size:13px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtml(bus.name)}</span>
+            </div>
+            ${
+              bus.road
+                ? `<div style="margin-top:2px;font-size:11px;color:#475569;line-height:1.3;">${escapeHtml(bus.road)}</div>`
+                : ''
+            }
+          </div>
+        </div>
+        ${metaHtml}
+        ${servicesHtml}
+        <div style="margin-top:10px;display:flex;align-items:center;gap:6px;">
+          <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;padding:0 10px;border-radius:9px;background:#0284c7;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;">Directions ↗</a>
+          <button type="button" data-bus-toggle="1" style="flex:1;height:32px;padding:0 10px;border-radius:9px;border:none;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;${
+            isSelected
+              ? 'background:#fee2e2;color:#b91c1c;'
+              : 'background:#3f798e;color:#ffffff;'
+          }">${isSelected ? `Remove (#${orderIdx + 1})` : '+ Add stop'}</button>
+        </div>
+      `;
+
+      const toggleBtn = popupEl.querySelector<HTMLButtonElement>('[data-bus-toggle="1"]');
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          marker.closePopup();
+          onToggleClusterRef.current(clusterItem);
+        });
+      }
+
+      marker.bindPopup(popupEl, {
+        closeButton: true,
+        autoPanPadding: [24, 96],
       });
     };
 
@@ -861,12 +934,12 @@ export function RouteMap({
       const primaryFg = getContrastTextColor(primaryColour);
 
       const badgeHtml = isSelected
-        ? `<span style="margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:9999px;background:#e76f51;color:#ffffff;font-size:9px;font-weight:700;">${orderIdx + 1}</span>`
+        ? `<span style="margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:9999px;background:#3f798e;color:#ffffff;font-size:9px;font-weight:700;">${orderIdx + 1}</span>`
         : '';
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
-        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? '#e76f51' : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
+        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? '#3f798e' : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
         popupAnchor: [0, -14],
@@ -907,6 +980,7 @@ export function RouteMap({
           road: bus.road,
           services: bus.services,
           sheltered: bus.sheltered,
+          wheelchair: bus.wheelchair,
           nearestStopCode: bus.nearestStopCode,
           nearestDistanceMeters: bus.nearestDistanceMeters,
         });
@@ -1100,7 +1174,7 @@ export function RouteMap({
               <>
                 <path
                   d={lassoPathD}
-                  fill="rgba(231, 111, 81, 0.22)"
+                  fill="rgba(63, 121, 142, 0.22)"
                   stroke="rgba(255, 255, 255, 0.85)"
                   strokeWidth={5.5}
                   strokeLinejoin="round"
@@ -1109,7 +1183,7 @@ export function RouteMap({
                 <path
                   d={lassoPathD}
                   fill="none"
-                  stroke="#e04f2d"
+                  stroke="#2a5674"
                   strokeWidth={3}
                   strokeDasharray="7 5"
                   strokeLinejoin="round"
@@ -1154,7 +1228,7 @@ export function RouteMap({
             )}
             {(showTransit || showSheltered) && (
               <span
-                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#e76f51] ring-1 ring-white"
+                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#3f798e] ring-1 ring-white"
                 aria-hidden="true"
               />
             )}
@@ -1189,8 +1263,8 @@ export function RouteMap({
               aria-label={lassoMode ? 'Cancel lasso select' : 'Draw lasso to select stops'}
               className={`inline-flex items-center justify-center w-[38px] h-[38px] rounded-[14px] backdrop-blur-xl shadow-[0_10px_28px_-8px_rgba(15,23,42,0.28)] transition-all cursor-pointer ${
                 lassoMode
-                  ? 'bg-[#e76f51] text-white ring-2 ring-white'
-                  : 'bg-white text-[#c24c30] ring-2 ring-[#e76f51]/55 hover:bg-[#fff5f2]'
+                  ? 'bg-[#3f798e] text-white ring-2 ring-white'
+                  : 'bg-white text-[#2a5674] ring-2 ring-[#3f798e]/55 hover:bg-[#eef8f6]'
               }`}
             >
               <Lasso className="w-4.5 h-4.5 stroke-[2.25]" />
@@ -1258,7 +1332,7 @@ export function RouteMap({
                   </span>
                   <span
                     className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                      showTransit ? 'bg-[#e76f51]' : 'bg-slate-200'
+                      showTransit ? 'bg-[#3f798e]' : 'bg-slate-200'
                     }`}
                   >
                     <span

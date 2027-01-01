@@ -14,7 +14,7 @@ const GUIDE_STEPS = [
   {
     icon: Route,
     title: 'Tap pins to group a route',
-    body: 'Simply tap any dark pin on the map to add it to your route—tap again to remove. Coral numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
+    body: 'Simply tap any dark pin on the map to add it to your route—tap again to remove. Teal numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
   },
   {
     icon: Umbrella,
@@ -58,7 +58,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
               >
                 Postals Route SG
               </h2>
-              <p className="text-sm text-[#c24c30] font-medium mt-0.5">
+              <p className="text-sm text-[#2a5674] font-medium mt-0.5">
                 Singapore Route Planner
               </p>
             </div>
@@ -87,7 +87,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
                 key={step.title}
                 className="flex items-start gap-3 p-3 rounded-xl bg-slate-50/90 ring-1 ring-slate-900/5"
               >
-                <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#e76f51]/14 text-[#c24c30] shrink-0 mt-0.5">
+                <span className="flex items-center justify-center w-8 h-8 rounded-xl bg-[#3f798e]/14 text-[#2a5674] shrink-0 mt-0.5">
                   <Icon className="w-4 h-4" />
                 </span>
                 <div className="min-w-0">
@@ -110,7 +110,7 @@ export function QuickGuideModal({ open, onClose }: QuickGuideModalProps) {
           <button
             type="button"
             onClick={onClose}
-            className="px-4 py-2 rounded-xl bg-gradient-to-b from-[#e76f51] to-[#cf5639] hover:from-[#ec7f63] hover:to-[#cf5639] text-white text-sm font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
+            className="px-4 py-2 rounded-xl bg-gradient-to-b from-[#3f798e] to-[#2a5674] hover:from-[#5a9baa] hover:to-[#2a5674] text-white text-sm font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
             Got it
           </button>
