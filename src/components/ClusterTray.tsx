@@ -8,12 +8,16 @@ import {
   ExternalLink,
   Flag,
   Loader2,
+  Navigation,
+  Pencil,
+  RotateCcw,
   Share2,
   X,
 } from 'lucide-react';
 import {
   ClusterItem,
   OptimizedRouteData,
+  RouteInteractionMode,
   RouteLegSummary,
   RouteTripType,
   TRAVEL_MODE_OPTIONS,
@@ -33,8 +37,13 @@ interface ClusterTrayProps {
   optimizing: boolean;
   travelMode: TravelModeKey;
   tripType: RouteTripType;
+  routeMode: RouteInteractionMode;
+  completedIds: string[];
   onChangeTravelMode: (mode: TravelModeKey) => void;
   onChangeTripType: (trip: RouteTripType) => void;
+  onChangeRouteMode: (mode: RouteInteractionMode) => void;
+  onToggleCompleted: (id: string) => void;
+  onResetCompleted: () => void;
   onSetStart: (id: string) => void;
   onRemoveItem: (id: string) => void;
   onClearCluster: () => void;
@@ -50,8 +59,13 @@ export function ClusterTray({
   optimizing,
   travelMode,
   tripType,
+  routeMode,
+  completedIds,
   onChangeTravelMode,
   onChangeTripType,
+  onChangeRouteMode,
+  onToggleCompleted,
+  onResetCompleted,
   onSetStart,
   onRemoveItem,
   onClearCluster,
@@ -72,6 +86,29 @@ export function ClusterTray({
   const orderedItems = (orderedIds.length > 0 ? orderedIds : items.map((i) => i.id))
     .map((id) => byId[id])
     .filter((i): i is ClusterItem => Boolean(i));
+
+  const completedSet = new Set(completedIds);
+  const doneCount = orderedItems.reduce(
+    (count, it) => count + (completedSet.has(it.id) ? 1 : 0),
+    0
+  );
+  const remainingCount = orderedItems.length - doneCount;
+  const allDone = orderedItems.length > 0 && remainingCount === 0;
+  const isDeliver = routeMode === 'deliver';
+
+  const gTravelMode =
+    travelMode === 'WALK'
+      ? 'walking'
+      : travelMode === 'BICYCLE'
+        ? 'bicycling'
+        : travelMode === 'TWO_WHEELER'
+          ? 'two-wheeler'
+          : 'driving';
+
+  const buildStopDirectionsUrl = (item: ClusterItem) =>
+    `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+      `${item.lat.toFixed(6)},${item.lng.toFixed(6)}`
+    )}&travelmode=${gTravelMode}`;
 
   const incomingLegById: Record<string, RouteLegSummary> = {};
   if (route) {
@@ -200,8 +237,14 @@ export function ClusterTray({
             onClick={() => setExpanded((prev) => !prev)}
             className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
           >
-            <span className="inline-flex items-center justify-center h-8 min-w-8 px-2.5 rounded-xl bg-gradient-to-br from-accent to-accent-dark text-white font-mono text-sm font-bold tabular-nums shadow-sm shrink-0">
-              {items.length}
+            <span
+              className={`inline-flex items-center justify-center h-8 min-w-8 px-2.5 rounded-xl font-mono text-sm font-bold tabular-nums shadow-sm shrink-0 text-white ${
+                isDeliver && allDone
+                  ? 'bg-gradient-to-br from-emerald-500 to-emerald-600'
+                  : 'bg-gradient-to-br from-accent to-accent-dark'
+              }`}
+            >
+              {isDeliver ? `${doneCount}/${items.length}` : items.length}
             </span>
 
             <div className="min-w-0">
@@ -210,6 +253,21 @@ export function ClusterTray({
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   Calculating path...
                 </span>
+              ) : isDeliver ? (
+                <div className="flex items-baseline gap-2 truncate">
+                  <span
+                    className={`text-sm font-semibold truncate ${
+                      allDone ? 'text-emerald-700' : 'text-slate-900'
+                    }`}
+                  >
+                    {allDone ? 'All done!' : `${remainingCount} left`}
+                  </span>
+                  {route && (
+                    <span className="font-mono text-xs text-slate-500 tabular-nums shrink-0">
+                      {formatDistanceKm(route.totalDistanceMeters)}
+                    </span>
+                  )}
+                </div>
               ) : route ? (
                 <div className="flex items-baseline gap-2">
                   <span className="font-mono text-base font-semibold text-slate-900 tabular-nums">
@@ -228,21 +286,33 @@ export function ClusterTray({
           </button>
 
           <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                setSaving((prev) => !prev);
-                setExpanded(false);
-              }}
-              className={`inline-flex items-center gap-1.5 h-8.5 px-3 text-[13px] font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
-                saving
-                  ? 'bg-gradient-to-b from-accent to-accent-dark text-white shadow-sm'
-                  : 'bg-slate-900/[0.06] text-slate-800 hover:bg-slate-900/[0.11]'
-              }`}
-            >
-              <Bookmark className="w-3 h-3" />
-              Save route
-            </button>
+            {isDeliver ? (
+              <button
+                type="button"
+                onClick={() => onChangeRouteMode('plan')}
+                className="inline-flex items-center gap-1.5 h-8.5 px-3 text-[13px] font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap bg-slate-900/[0.06] text-slate-800 hover:bg-slate-900/[0.11]"
+                title="Switch back to Plan mode to add or remove stops"
+              >
+                <Pencil className="w-3 h-3" />
+                Edit
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setSaving((prev) => !prev);
+                  setExpanded(false);
+                }}
+                className={`inline-flex items-center gap-1.5 h-8.5 px-3 text-[13px] font-semibold rounded-xl transition-all cursor-pointer whitespace-nowrap ${
+                  saving
+                    ? 'bg-gradient-to-b from-accent to-accent-dark text-white shadow-sm'
+                    : 'bg-slate-900/[0.06] text-slate-800 hover:bg-slate-900/[0.11]'
+                }`}
+              >
+                <Bookmark className="w-3 h-3" />
+                Save route
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
@@ -250,7 +320,7 @@ export function ClusterTray({
                 setExpanded((prev) => !prev);
               }}
               className="inline-flex items-center justify-center w-8 h-8 text-slate-500 hover:text-slate-900 hover:bg-slate-900/[0.06] rounded-xl transition-colors cursor-pointer"
-              aria-label={expanded ? 'Collapse cluster' : 'Expand cluster'}
+              aria-label={expanded ? 'Collapse route' : 'Expand route'}
             >
               {expanded ? (
                 <ChevronDown className="w-4 h-4" />
@@ -287,7 +357,53 @@ export function ClusterTray({
         {/* Expanded Cluster Drawer */}
         {expanded && (
           <div className="border-t border-slate-900/6">
-            <div className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 border-b border-slate-900/5">
+            {/* Mode Switch Header */}
+            <div className="px-3.5 py-2.5 flex items-center justify-between gap-2 bg-white/80 border-b border-slate-900/5">
+              <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-lg">
+                {(
+                  [
+                    { key: 'plan', label: 'Plan' },
+                    { key: 'deliver', label: 'Deliver' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => onChangeRouteMode(opt.key)}
+                    className={`px-3 py-1 text-xs font-semibold rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                      routeMode === opt.key
+                        ? opt.key === 'deliver'
+                          ? 'bg-accent text-white shadow-sm'
+                          : 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {doneCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={onResetCompleted}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-900/[0.06] rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    title="Mark all stops as not done"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset done
+                  </button>
+                )}
+                {isDeliver && (
+                  <span className="font-mono text-xs font-semibold text-slate-500 tabular-nums">
+                    {doneCount}/{items.length}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70 border-b border-slate-900/5">
               <div className="inline-flex items-center gap-0.5 p-0.5 bg-slate-900/[0.06] rounded-lg">
                 {TRAVEL_MODE_OPTIONS.map((opt) => (
                   <button
@@ -335,19 +451,38 @@ export function ClusterTray({
             <ol className="max-h-[34dvh] overflow-y-auto divide-y divide-slate-900/5">
               {orderedItems.map((item, idx) => {
                 const isStart = idx === 0;
+                const isDone = isDeliver && completedSet.has(item.id);
                 const leg = incomingLegById[item.id];
                 return (
                   <li
                     key={item.id}
-                    className="flex items-center gap-2.5 px-3.5 py-2.5 hover:bg-slate-900/[0.03] transition-colors"
+                    className={`flex items-center gap-2.5 px-3.5 py-2.5 hover:bg-slate-900/[0.03] transition-colors ${
+                      isDone ? 'opacity-65' : ''
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onFocusItem(item)}
-                      className="w-7 h-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer shadow-sm bg-gradient-to-br from-accent to-accent-dark text-white"
-                    >
-                      {idx + 1}
-                    </button>
+                    {isDeliver ? (
+                      <button
+                        type="button"
+                        onClick={() => onToggleCompleted(item.id)}
+                        className={`w-7 h-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer shadow-sm transition-colors ${
+                          isDone
+                            ? 'bg-emerald-500 text-white'
+                            : 'bg-gradient-to-br from-accent to-accent-dark text-white'
+                        }`}
+                        title={isDone ? 'Mark as not done' : 'Mark as done'}
+                        aria-label={isDone ? `Mark ${item.label} undone` : `Mark ${item.label} done`}
+                      >
+                        {isDone ? <Check className="w-3.5 h-3.5" strokeWidth={2.75} /> : idx + 1}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onFocusItem(item)}
+                        className="w-7 h-7 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 cursor-pointer shadow-sm bg-gradient-to-br from-accent to-accent-dark text-white"
+                      >
+                        {idx + 1}
+                      </button>
+                    )}
 
                     <button
                       type="button"
@@ -355,7 +490,11 @@ export function ClusterTray({
                       className="flex-1 min-w-0 text-left cursor-pointer"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-900 truncate">
+                        <span
+                          className={`text-sm font-semibold truncate ${
+                            isDone ? 'text-slate-400 line-through' : 'text-slate-900'
+                          }`}
+                        >
                           {item.label}
                         </span>
                         {leg ? (
@@ -377,26 +516,41 @@ export function ClusterTray({
                     </button>
 
                     <div className="flex items-center gap-0.5 shrink-0">
-                      {!isStart && (
-                        <button
-                          type="button"
-                          onClick={() => onSetStart(item.id)}
-                          title="Set as start"
-                          className="p-1.5 text-slate-400 hover:text-accent-dark hover:bg-accent/10 rounded-lg transition-colors cursor-pointer"
-                          aria-label={`Set ${item.label} as start`}
+                      {isDeliver ? (
+                        <a
+                          href={buildStopDirectionsUrl(item)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Directions to ${item.label}`}
+                          className="p-1.5 text-sky-600 hover:bg-sky-50 rounded-lg transition-colors"
+                          aria-label={`Open directions to ${item.label}`}
                         >
-                          <Flag className="w-3 h-3" />
-                        </button>
+                          <Navigation className="w-3.5 h-3.5" />
+                        </a>
+                      ) : (
+                        <>
+                          {!isStart && (
+                            <button
+                              type="button"
+                              onClick={() => onSetStart(item.id)}
+                              title="Set as start"
+                              className="p-1.5 text-slate-400 hover:text-accent-dark hover:bg-accent/10 rounded-lg transition-colors cursor-pointer"
+                              aria-label={`Set ${item.label} as start`}
+                            >
+                              <Flag className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => onRemoveItem(item.id)}
+                            title="Remove from cluster"
+                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
+                            aria-label={`Remove ${item.label}`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(item.id)}
-                        title="Remove from cluster"
-                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors cursor-pointer"
-                        aria-label={`Remove ${item.label}`}
-                      >
-                        <X className="w-3 h-3" />
-                      </button>
                     </div>
                   </li>
                 );

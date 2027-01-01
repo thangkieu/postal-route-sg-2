@@ -1,5 +1,6 @@
 export type TravelModeKey = 'DRIVE' | 'TWO_WHEELER' | 'WALK' | 'BICYCLE';
 export type RouteTripType = 'round_trip' | 'fixed_end' | 'free_end';
+export type RouteInteractionMode = 'plan' | 'deliver';
 export type WorkspaceView = 'planner' | 'stops' | 'saved';
 export type MapStyleKey = 'onemap_default' | 'onemap_grey' | 'onemap_night' | 'osm';
 
@@ -78,6 +79,7 @@ export interface SavedCluster {
   savedAt: number;
   travelMode: TravelModeKey;
   tripType: RouteTripType;
+  completedIds?: string[];
 }
 
 export interface SavedRouteBatch {

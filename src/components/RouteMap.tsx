@@ -7,7 +7,9 @@ import {
   MapStyleKey,
   OptimizedRouteData,
   PostalStop,
+  RouteInteractionMode,
   TransitItem,
+  TravelModeKey,
 } from '../types';
 import {
   fetchNearbyTransitDirect,
@@ -144,6 +146,24 @@ interface ShelteredSegment {
   coords: [number, number][];
 }
 
+function buildGoogleMapsDirectionUrl(
+  lat: number,
+  lng: number,
+  travelMode: TravelModeKey
+): string {
+  const gMode =
+    travelMode === 'WALK'
+      ? 'walking'
+      : travelMode === 'BICYCLE'
+        ? 'bicycling'
+        : travelMode === 'TWO_WHEELER'
+          ? 'two-wheeler'
+          : 'driving';
+  return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
+    `${lat.toFixed(6)},${lng.toFixed(6)}`
+  )}&travelmode=${gMode}`;
+}
+
 interface RouteMapProps {
   stops: PostalStop[];
   clusterItems: ClusterItem[];
@@ -152,7 +172,11 @@ interface RouteMapProps {
   focusRequest: { lat: number; lng: number; seq: number } | null;
   fitRequestSeq: number;
   activeRegionFilter?: SgRegionKey | null;
+  routeMode?: RouteInteractionMode;
+  completedIds?: string[];
+  travelMode?: TravelModeKey;
   onToggleClusterItem: (item: ClusterItem) => void;
+  onToggleCompleted?: (id: string) => void;
   onBulkAddClusterItems: (items: ClusterItem[]) => void;
   onSetClusterStart: (id: string) => void;
   onNotify?: (msg: string) => void;
@@ -166,7 +190,11 @@ export function RouteMap({
   focusRequest,
   fitRequestSeq,
   activeRegionFilter = null,
+  routeMode = 'plan',
+  completedIds = [],
+  travelMode = 'DRIVE',
   onToggleClusterItem,
+  onToggleCompleted,
   onBulkAddClusterItems,
   onNotify,
 }: RouteMapProps) {
@@ -363,11 +391,85 @@ export function RouteMap({
   const layersMenuRef = useRef<HTMLDivElement | null>(null);
 
   const onToggleClusterRef = useRef(onToggleClusterItem);
+  const onToggleCompletedRef = useRef(onToggleCompleted);
   const onBulkAddClusterRef = useRef(onBulkAddClusterItems);
   useEffect(() => {
     onToggleClusterRef.current = onToggleClusterItem;
+    onToggleCompletedRef.current = onToggleCompleted;
     onBulkAddClusterRef.current = onBulkAddClusterItems;
   });
+
+  const completedIdSet = useMemo(() => new Set(completedIds), [completedIds]);
+
+  const bindDeliverPopup = useCallback(
+    (
+      marker: L.Marker,
+      opts: {
+        item: ClusterItem;
+        orderIdx: number;
+        address: string;
+        isDone: boolean;
+      }
+    ) => {
+      const { item, orderIdx, address, isDone } = opts;
+      const gmapsUrl = buildGoogleMapsDirectionUrl(item.lat, item.lng, travelMode);
+      const isPostalSix = /^\d{6}$/.test(item.label);
+      const popupEl = document.createElement('div');
+      popupEl.style.minWidth = '210px';
+      popupEl.style.maxWidth = '265px';
+
+      const badgeStyle = isDone
+        ? 'background:#10b981;color:#ffffff;'
+        : `background:${accentPalette.dark};color:#ffffff;`;
+      const badgeInner = isDone
+        ? `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+        : `${orderIdx + 1}`;
+      const statusChip = isDone
+        ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;background:#d1fae5;color:#047857;font-size:10px;font-weight:700;flex-shrink:0;">Done</span>`
+        : '';
+
+      const addressLine =
+        address && address.trim() !== item.label.trim()
+          ? `<div style="margin-top:6px;font-size:12px;color:#475569;line-height:1.4;">${escapeHtml(address)}</div>`
+          : '';
+
+      popupEl.innerHTML = `
+        <div style="display:flex;align-items:flex-start;gap:8px;padding-right:18px;">
+          <span style="display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:9999px;font-family:'JetBrains Mono',monospace;font-size:11px;font-weight:700;flex-shrink:0;${badgeStyle}">${badgeInner}</span>
+          <div style="min-width:0;flex:1;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span style="font-size:14px;font-weight:700;color:${isDone ? '#64748b' : '#0f172a'};line-height:1.25;${isPostalSix ? "font-family:'JetBrains Mono',monospace;" : ''}${isDone ? 'text-decoration:line-through;' : ''}">${escapeHtml(item.label)}</span>
+              ${statusChip}
+            </div>
+            ${addressLine}
+          </div>
+        </div>
+        <div style="margin-top:10px;display:flex;align-items:center;gap:6px;">
+          <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:34px;padding:0 10px;border-radius:9px;background:#0284c7;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;">Directions ↗</a>
+          <button type="button" data-deliver-toggle="1" style="flex:1;height:34px;padding:0 10px;border-radius:9px;border:none;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;${
+            isDone
+              ? 'background:#f1f5f9;color:#334155;'
+              : `background:${accentPalette.dark};color:#ffffff;`
+          }">${isDone ? 'Undo' : 'Mark done'}</button>
+        </div>
+      `;
+
+      const toggleBtn = popupEl.querySelector<HTMLButtonElement>('[data-deliver-toggle="1"]');
+      if (toggleBtn) {
+        toggleBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          marker.closePopup();
+          onToggleCompletedRef.current?.(item.id);
+        });
+      }
+
+      marker.bindPopup(popupEl, {
+        closeButton: true,
+        autoPanPadding: [24, 96],
+      });
+    },
+    [accentPalette.dark, travelMode]
+  );
 
   // Pause map panning/zooming while drawing a lasso polygon
   useEffect(() => {
@@ -844,6 +946,8 @@ export function RouteMap({
       renderedIds.add(clusterItem.id);
       const orderIdx = clusterOrderIndexById[clusterItem.id];
       const isSelected = orderIdx !== undefined;
+      const isDeliverSelected = isSelected && routeMode === 'deliver';
+      const isDone = isDeliverSelected && completedIdSet.has(clusterItem.id);
       const region = getRegionForStop(clusterItem.label, formattedAddress);
 
       if (!isSelected && activeRegionFilter && region.key !== activeRegionFilter) {
@@ -852,16 +956,22 @@ export function RouteMap({
 
       let icon: L.DivIcon;
       if (isSelected) {
+        const pinFill = isDone ? '#64748b' : accentPalette.dark;
+        const pinHighlight = isDone ? '#94a3b8' : accentPalette.light;
+        const shadowFill = isDone ? 'rgba(15,23,42,0.18)' : accentPalette.shadowRgba;
         const fontSize = orderIdx + 1 >= 100 ? '10' : orderIdx + 1 >= 10 ? '11.5' : '13';
+        const innerMark = isDone
+          ? `<path d="M12.2 17.5L16.1 21.4L23.8 13.4" stroke="#ffffff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`
+          : `<text x="18" y="18" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700">${orderIdx + 1}</text>`;
         icon = L.divIcon({
           className: 'pr-div-icon',
-          html: `<div class="pr-pin-wrap pr-pin-selected" style="width:36px;height:46px;">
+          html: `<div class="pr-pin-wrap pr-pin-selected" style="width:36px;height:46px;${isDone ? 'opacity:0.84;' : ''}">
             <svg width="36" height="46" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <ellipse cx="18" cy="43" rx="9" ry="3" fill="${accentPalette.shadowRgba}"/>
-              <ellipse cx="18" cy="43" rx="4.5" ry="1.6" fill="rgba(15,23,42,0.36)"/>
-              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="${accentPalette.dark}" stroke="#ffffff" stroke-width="2.5"/>
-              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="${accentPalette.light}" fill-opacity="0.55"/>
-              <text x="18" y="18" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700">${orderIdx + 1}</text>
+              <ellipse cx="18" cy="43" rx="9" ry="3" fill="${shadowFill}"/>
+              <ellipse cx="18" cy="43" rx="4.5" ry="1.6" fill="rgba(15,23,42,0.28)"/>
+              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="${pinFill}" stroke="#ffffff" stroke-width="2.5"/>
+              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="${pinHighlight}" fill-opacity="0.45"/>
+              ${innerMark}
             </svg>
           </div>`,
           iconSize: [36, 46],
@@ -887,13 +997,24 @@ export function RouteMap({
 
       const marker = L.marker([clusterItem.lat, clusterItem.lng], {
         icon,
-        zIndexOffset: isSelected ? 900 : 400,
-        title: `${clusterItem.label} (${region.label}) — ${formattedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
+        zIndexOffset: isSelected ? (isDone ? 500 : 900) : 400,
+        title: isDeliverSelected
+          ? `${clusterItem.label} — tap for details & mark ${isDone ? 'undone' : 'done'}`
+          : `${clusterItem.label} (${region.label}) — ${formattedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
       }).addTo(layer);
 
-      marker.on('click', () => {
-        onToggleClusterRef.current(clusterItem);
-      });
+      if (isDeliverSelected) {
+        bindDeliverPopup(marker, {
+          item: clusterItem,
+          orderIdx,
+          address: formattedAddress,
+          isDone,
+        });
+      } else {
+        marker.on('click', () => {
+          onToggleClusterRef.current(clusterItem);
+        });
+      }
     };
 
     for (const stop of stops) {
@@ -916,7 +1037,16 @@ export function RouteMap({
         renderPostalMarker(c, c.subtitle || c.label);
       }
     }
-  }, [stops, clusterItems, clusterOrderIndexById, activeRegionFilter, accentPalette]);
+  }, [
+    stops,
+    clusterItems,
+    clusterOrderIndexById,
+    activeRegionFilter,
+    accentPalette,
+    routeMode,
+    completedIdSet,
+    bindDeliverPopup,
+  ]);
 
   // Render MRT/LRT and Bus stop markers (overlay OR pinned because they are in cluster)
   useEffect(() => {
@@ -950,14 +1080,29 @@ export function RouteMap({
       renderedBusIds.add(bus.clusterId);
       const orderIdx = clusterOrderIndexById[bus.clusterId];
       const isSelected = orderIdx !== undefined;
+      const isDeliverSelected = isSelected && routeMode === 'deliver';
+      const isDone = isDeliverSelected && completedIdSet.has(bus.clusterId);
 
-      const bg = isSelected ? accentPalette.dark : isNight ? '#38bdf8' : '#0284c7';
+      const bg = isSelected
+        ? isDone
+          ? '#64748b'
+          : accentPalette.dark
+        : isNight
+          ? '#38bdf8'
+          : '#0284c7';
       const fg = isSelected ? '#ffffff' : isNight ? '#0c4a6e' : '#ffffff';
-      const ring = isSelected ? `box-shadow:0 0 0 2px ${accentPalette.dark}, 0 2px 6px rgba(15,23,42,0.34);` : 'box-shadow:0 1px 4px rgba(15,23,42,0.28);';
+      const ring = isSelected
+        ? `box-shadow:0 0 0 2px ${isDone ? '#64748b' : accentPalette.dark}, 0 2px 6px rgba(15,23,42,0.3);`
+        : 'box-shadow:0 1px 4px rgba(15,23,42,0.28);';
+      const innerBusContent = isDone
+        ? `<svg width="13" height="13" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+        : isSelected
+          ? `${orderIdx + 1}`
+          : 'B';
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
-        html: `<div style="position:relative;width:${isSelected ? 24 : 19}px;height:${isSelected ? 24 : 19}px;border-radius:5px;background:${bg};color:${fg};border:1.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-family:'${isSelected ? 'JetBrains Mono' : 'Plus Jakarta Sans'}',sans-serif;font-size:${isSelected ? 11 : 10}px;font-weight:700;cursor:pointer;${ring}">${isSelected ? orderIdx + 1 : 'B'}</div>`,
+        html: `<div style="position:relative;width:${isSelected ? 24 : 19}px;height:${isSelected ? 24 : 19}px;border-radius:5px;background:${bg};color:${fg};border:1.5px solid #ffffff;display:flex;align-items:center;justify-content:center;font-family:'${isSelected ? 'JetBrains Mono' : 'Plus Jakarta Sans'}',sans-serif;font-size:${isSelected ? 11 : 10}px;font-weight:700;cursor:pointer;${isDone ? 'opacity:0.86;' : ''}${ring}">${innerBusContent}</div>`,
         iconSize: isSelected ? [24, 24] : [19, 19],
         iconAnchor: isSelected ? [12, 12] : [9.5, 9.5],
         popupAnchor: [0, -12],
@@ -975,13 +1120,15 @@ export function RouteMap({
 
       const marker = L.marker([bus.lat, bus.lng], {
         icon,
-        zIndexOffset: isSelected ? 880 : 60,
+        zIndexOffset: isSelected ? (isDone ? 510 : 880) : 60,
         title: `${bus.ref ? `Bus Stop ${bus.ref}: ${bus.name}` : bus.name} (tap for details)`,
       }).addTo(layer);
 
-      const gmapsUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(
-        `${bus.lat.toFixed(6)},${bus.lng.toFixed(6)}`
-      )}&travelmode=walking`;
+      const gmapsUrl = buildGoogleMapsDirectionUrl(
+        bus.lat,
+        bus.lng,
+        isDeliverSelected ? travelMode : 'WALK'
+      );
 
       const popupEl = document.createElement('div');
       popupEl.style.minWidth = '210px';
@@ -989,6 +1136,9 @@ export function RouteMap({
 
       const codeBadge = bus.ref
         ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;background:#e0f2fe;color:#0369a1;font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;letter-spacing:0.02em;flex-shrink:0;">${escapeHtml(bus.ref)}</span>`
+        : '';
+      const stopBadge = isDeliverSelected
+        ? `<span style="display:inline-flex;align-items:center;padding:1px 6px;border-radius:6px;background:${isDone ? '#d1fae5' : '#f1f5f9'};color:${isDone ? '#047857' : '#334155'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;flex-shrink:0;">${isDone ? `#${orderIdx + 1} Done` : `Stop #${orderIdx + 1}`}</span>`
         : '';
 
       const metaParts: string[] = [];
@@ -1015,12 +1165,25 @@ export function RouteMap({
             </div>`
           : `<div style="margin-top:8px;font-size:11px;color:#94a3b8;">Bus numbers not listed in map data.</div>`;
 
+      const actionButtonHtml = isDeliverSelected
+        ? `<button type="button" data-bus-deliver-toggle="1" style="flex:1;height:32px;padding:0 10px;border-radius:9px;border:none;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;${
+            isDone
+              ? 'background:#f1f5f9;color:#334155;'
+              : `background:${accentPalette.dark};color:#ffffff;`
+          }">${isDone ? 'Undo' : 'Mark done'}</button>`
+        : `<button type="button" data-bus-toggle="1" style="flex:1;height:32px;padding:0 10px;border-radius:9px;border:none;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;${
+            isSelected
+              ? 'background:#fee2e2;color:#b91c1c;'
+              : `background:${accentPalette.dark};color:#ffffff;`
+          }">${isSelected ? `Remove (#${orderIdx + 1})` : '+ Add stop'}</button>`;
+
       popupEl.innerHTML = `
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;padding-right:18px;">
           <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               ${codeBadge}
-              <span style="font-size:13px;font-weight:700;color:#0f172a;line-height:1.25;">${escapeHtml(bus.name)}</span>
+              ${stopBadge}
+              <span style="font-size:13px;font-weight:700;color:${isDone ? '#64748b' : '#0f172a'};line-height:1.25;${isDone ? 'text-decoration:line-through;' : ''}">${escapeHtml(bus.name)}</span>
             </div>
             ${
               bus.road
@@ -1033,13 +1196,18 @@ export function RouteMap({
         ${servicesHtml}
         <div style="margin-top:10px;display:flex;align-items:center;gap:6px;">
           <a href="${gmapsUrl}" target="_blank" rel="noopener noreferrer" style="flex:1;display:inline-flex;align-items:center;justify-content:center;gap:4px;height:32px;padding:0 10px;border-radius:9px;background:#0284c7;color:#ffffff;font-size:12px;font-weight:600;text-decoration:none;white-space:nowrap;">Directions ↗</a>
-          <button type="button" data-bus-toggle="1" style="flex:1;height:32px;padding:0 10px;border-radius:9px;border:none;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;${
-            isSelected
-              ? 'background:#fee2e2;color:#b91c1c;'
-              : `background:${accentPalette.dark};color:#ffffff;`
-          }">${isSelected ? `Remove (#${orderIdx + 1})` : '+ Add stop'}</button>
+          ${actionButtonHtml}
         </div>
       `;
+
+      const deliverBtn = popupEl.querySelector<HTMLButtonElement>('[data-bus-deliver-toggle="1"]');
+      if (deliverBtn) {
+        deliverBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          marker.closePopup();
+          onToggleCompletedRef.current?.(clusterItem.id);
+        });
+      }
 
       const toggleBtn = popupEl.querySelector<HTMLButtonElement>('[data-bus-toggle="1"]');
       if (toggleBtn) {
@@ -1069,6 +1237,8 @@ export function RouteMap({
       renderedStationIds.add(st.clusterId);
       const orderIdx = clusterOrderIndexById[st.clusterId];
       const isSelected = orderIdx !== undefined;
+      const isDeliverSelected = isSelected && routeMode === 'deliver';
+      const isDone = isDeliverSelected && completedIdSet.has(st.clusterId);
 
       const refs = st.ref
         ? st.ref
@@ -1083,12 +1253,12 @@ export function RouteMap({
       const primaryFg = getContrastTextColor(primaryColour);
 
       const badgeHtml = isSelected
-        ? `<span style="margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:9999px;background:${accentPalette.dark};color:#ffffff;font-size:9px;font-weight:700;">${orderIdx + 1}</span>`
+        ? `<span style="margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:9999px;background:${isDone ? '#64748b' : accentPalette.dark};color:#ffffff;font-size:9px;font-weight:700;">${isDone ? '✓' : orderIdx + 1}</span>`
         : '';
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
-        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? accentPalette.dark : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
+        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? (isDone ? '#64748b' : accentPalette.dark) : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;${isDone ? 'opacity:0.8;' : ''}">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
         popupAnchor: [0, -14],
@@ -1108,13 +1278,24 @@ export function RouteMap({
 
       const marker = L.marker([st.lat, st.lng], {
         icon,
-        zIndexOffset: isSelected ? 890 : 120,
-        title: `${st.name} (${kindLabel}) — tap to ${isSelected ? 'remove' : 'add'}`,
+        zIndexOffset: isSelected ? (isDone ? 520 : 890) : 120,
+        title: isDeliverSelected
+          ? `${st.name} — tap for details & mark ${isDone ? 'undone' : 'done'}`
+          : `${st.name} (${kindLabel}) — tap to ${isSelected ? 'remove' : 'add'}`,
       }).addTo(layer);
 
-      marker.on('click', () => {
-        onToggleClusterRef.current(clusterItem);
-      });
+      if (isDeliverSelected) {
+        bindDeliverPopup(marker, {
+          item: clusterItem,
+          orderIdx,
+          address: clusterItem.subtitle || kindLabel,
+          isDone,
+        });
+      } else {
+        marker.on('click', () => {
+          onToggleClusterRef.current(clusterItem);
+        });
+      }
     };
 
     if (showTransit && showBus) {
@@ -1186,6 +1367,10 @@ export function RouteMap({
     mapStyle,
     clusterById,
     accentPalette,
+    routeMode,
+    completedIdSet,
+    travelMode,
+    bindDeliverPopup,
   ]);
 
   // Smooth pan on focus request

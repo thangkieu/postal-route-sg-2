@@ -4,6 +4,7 @@ import {
   OptimizedRouteData,
   PostalStop,
   PredefinedList,
+  RouteInteractionMode,
   RouteLegSummary,
   RouteTripType,
   SavedCluster,
@@ -58,6 +59,9 @@ export default function App() {
 
   const [travelMode, setTravelMode] = useState<TravelModeKey>('DRIVE');
   const [tripType, setTripType] = useState<RouteTripType>('free_end');
+  const [routeMode, setRouteMode] = useState<RouteInteractionMode>('plan');
+  const [activeSavedRouteId, setActiveSavedRouteId] = useState<string | null>(null);
+  const [completedIds, setCompletedIds] = useState<string[]>([]);
 
   const [geocoding, setGeocoding] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
@@ -118,6 +122,18 @@ export default function App() {
       setNotice((curr) => (curr === msg ? null : curr));
     }, 2200);
   }, []);
+
+  const syncCompletedToSavedRoute = useCallback(
+    (savedId: string | null, nextCompleted: string[]) => {
+      if (!savedId) return;
+      setSavedClusters((prev) =>
+        prev.map((c) =>
+          c.id === savedId ? { ...c, completedIds: nextCompleted } : c
+        )
+      );
+    },
+    []
+  );
 
   const calculateClusterPath = useCallback(
     async (
@@ -275,6 +291,19 @@ export default function App() {
         return kept;
       });
 
+      const validClusterIds = new Set(
+        clusterItems
+          .filter((c) => c.kind !== 'postal' || validIds.has(c.id))
+          .map((c) => c.id)
+      );
+      setCompletedIds((prev) => {
+        const filtered = prev.filter((id) => validClusterIds.has(id));
+        if (filtered.length !== prev.length) {
+          syncCompletedToSavedRoute(activeSavedRouteId, filtered);
+        }
+        return filtered;
+      });
+
       if (found.length > 0) {
         setFitRequestSeq((s) => s + 1);
       }
@@ -295,6 +324,9 @@ export default function App() {
     setClusterItems([]);
     setOrderedClusterIds([]);
     setRoute(null);
+    setRouteMode('plan');
+    setActiveSavedRouteId(null);
+    setCompletedIds([]);
   };
 
   const handleBulkAddClusterItems = (itemsToAdd: ClusterItem[]) => {
@@ -323,19 +355,25 @@ export default function App() {
   };
 
   const handleToggleClusterItem = (item: ClusterItem) => {
-    setClusterItems((prev) => {
-      const exists = prev.some((p) => p.id === item.id);
-      const next = exists
-        ? prev.filter((p) => p.id !== item.id)
-        : [...prev, item];
-      if (next.length > 100) {
-        showNotice('Cluster limit is 100 items');
-        return prev;
-      }
-      showNotice(exists ? `Removed ${item.label}` : `Added ${item.label}`);
-      void calculateClusterPath(next, travelMode, tripType);
-      return next;
-    });
+    const exists = clusterItems.some((p) => p.id === item.id);
+    const next = exists
+      ? clusterItems.filter((p) => p.id !== item.id)
+      : [...clusterItems, item];
+    if (next.length > 100) {
+      showNotice('Cluster limit is 100 items');
+      return;
+    }
+    setClusterItems(next);
+    if (exists) {
+      setCompletedIds((curr) => {
+        if (!curr.includes(item.id)) return curr;
+        const pruned = curr.filter((cid) => cid !== item.id);
+        syncCompletedToSavedRoute(activeSavedRouteId, pruned);
+        return pruned;
+      });
+    }
+    showNotice(exists ? `Removed ${item.label}` : `Added ${item.label}`);
+    void calculateClusterPath(next, travelMode, tripType);
   };
 
   const handleRemoveClusterItem = (id: string) => {
@@ -344,7 +382,47 @@ export default function App() {
       void calculateClusterPath(next, travelMode, tripType);
       return next;
     });
+    setCompletedIds((prev) => {
+      if (!prev.includes(id)) return prev;
+      const next = prev.filter((cid) => cid !== id);
+      syncCompletedToSavedRoute(activeSavedRouteId, next);
+      return next;
+    });
   };
+
+  const handleToggleCompleted = useCallback(
+    (id: string) => {
+      const item = clusterItems.find((c) => c.id === id);
+      setCompletedIds((prev) => {
+        const exists = prev.includes(id);
+        const next = exists ? prev.filter((cid) => cid !== id) : [...prev, id];
+        syncCompletedToSavedRoute(activeSavedRouteId, next);
+        if (item) {
+          showNotice(exists ? `Undone: ${item.label}` : `Done: ${item.label}`);
+        }
+        return next;
+      });
+    },
+    [activeSavedRouteId, clusterItems, showNotice, syncCompletedToSavedRoute]
+  );
+
+  const handleResetCompleted = useCallback(() => {
+    setCompletedIds([]);
+    syncCompletedToSavedRoute(activeSavedRouteId, []);
+    showNotice('Reset delivery progress');
+  }, [activeSavedRouteId, showNotice, syncCompletedToSavedRoute]);
+
+  const handleChangeRouteMode = useCallback(
+    (nextMode: RouteInteractionMode) => {
+      setRouteMode(nextMode);
+      showNotice(
+        nextMode === 'deliver'
+          ? 'Deliver mode · Tap pins for address & mark done'
+          : 'Plan mode · Tap pins to add or remove'
+      );
+    },
+    [showNotice]
+  );
 
   const handleSetClusterStart = (id: string) => {
     setClusterItems((prev) => {
@@ -362,6 +440,9 @@ export default function App() {
     setOrderedClusterIds([]);
     setRoute(null);
     setOptimizing(false);
+    setRouteMode('plan');
+    setActiveSavedRouteId(null);
+    setCompletedIds([]);
   };
 
   const handleChangeTravelMode = (nextMode: TravelModeKey) => {
@@ -390,6 +471,9 @@ export default function App() {
       .map((id) => byId[id])
       .filter((i): i is ClusterItem => Boolean(i));
 
+    const orderedIdSet = new Set(ordered.map((it) => it.id));
+    const keptCompleted = completedIds.filter((id) => orderedIdSet.has(id));
+
     const entry: SavedCluster = {
       id: `${Date.now()}`,
       name,
@@ -397,8 +481,10 @@ export default function App() {
       savedAt: Date.now(),
       travelMode,
       tripType,
+      completedIds: keptCompleted,
     };
     setSavedClusters((prev) => [entry, ...prev].slice(0, 30));
+    setActiveSavedRouteId(entry.id);
     showNotice(`Saved route "${name}"`);
   };
 
@@ -406,6 +492,10 @@ export default function App() {
     setTravelMode(cluster.travelMode);
     setTripType(cluster.tripType);
     setClusterItems(cluster.items);
+    const validIds = new Set(cluster.items.map((i) => i.id));
+    setCompletedIds((cluster.completedIds ?? []).filter((id) => validIds.has(id)));
+    setActiveSavedRouteId(cluster.id);
+    setRouteMode('deliver');
     const postalEntries = cluster.items
       .filter((i) => i.kind === 'postal')
       .map((i) => i.label);
@@ -426,11 +516,14 @@ export default function App() {
     }
     void calculateClusterPath(cluster.items, cluster.travelMode, cluster.tripType);
     setFitRequestSeq((s) => s + 1);
-    showNotice(`Opened route "${cluster.name}"`);
+    showNotice(`Opened "${cluster.name}" · Deliver mode`);
   };
 
   const handleDeleteSavedCluster = (id: string) => {
     setSavedClusters((prev) => prev.filter((c) => c.id !== id));
+    if (activeSavedRouteId === id) {
+      setActiveSavedRouteId(null);
+    }
     showNotice('Route deleted');
   };
 
@@ -543,7 +636,11 @@ export default function App() {
         focusRequest={focusRequest}
         fitRequestSeq={fitRequestSeq}
         activeRegionFilter={activeRegionFilter}
+        routeMode={routeMode}
+        completedIds={completedIds}
+        travelMode={travelMode}
         onToggleClusterItem={handleToggleClusterItem}
+        onToggleCompleted={handleToggleCompleted}
         onBulkAddClusterItems={handleBulkAddClusterItems}
         onSetClusterStart={handleSetClusterStart}
         onNotify={showNotice}
@@ -598,8 +695,13 @@ export default function App() {
         optimizing={optimizing}
         travelMode={travelMode}
         tripType={tripType}
+        routeMode={routeMode}
+        completedIds={completedIds}
         onChangeTravelMode={handleChangeTravelMode}
         onChangeTripType={handleChangeTripType}
+        onChangeRouteMode={handleChangeRouteMode}
+        onToggleCompleted={handleToggleCompleted}
+        onResetCompleted={handleResetCompleted}
         onSetStart={handleSetClusterStart}
         onRemoveItem={handleRemoveClusterItem}
         onClearCluster={handleClearCluster}

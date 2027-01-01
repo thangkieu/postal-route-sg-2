@@ -23,8 +23,8 @@ const GUIDE_STEPS = [
   },
   {
     icon: Bookmark,
-    title: 'Save finished routes',
-    body: 'Once you pick your stops, tap Save route in the bottom tray. Open it anytime from the bookmark Routes menu on the top bar.',
+    title: 'Save & deliver routes',
+    body: 'Tap Save route when your stops are ready. Opening a saved route enters Deliver mode, where tapping pins shows the address, directions, and a Mark done button.',
   },
 ];
 
