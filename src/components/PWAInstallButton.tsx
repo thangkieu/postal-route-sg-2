@@ -15,7 +15,7 @@ export function PWAInstallButton() {
       <button
         type="button"
         onClick={() => void install()}
-        className="pr-pop-in inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/10 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.22)] text-sm font-semibold text-[#2a5674] hover:bg-white hover:text-[#1e3f56] transition-all cursor-pointer whitespace-nowrap"
+        className="pr-pop-in inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/10 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.22)] text-sm font-semibold text-accent-dark hover:bg-white hover:text-accent-darker transition-all cursor-pointer whitespace-nowrap"
         aria-label="Install Postals Route SG"
       >
         <Download className="w-4 h-4 shrink-0" />
@@ -30,7 +30,7 @@ export function PWAInstallButton() {
         <button
           type="button"
           onClick={() => setShowIOSGuide(true)}
-          className="pr-pop-in inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/10 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.22)] text-sm font-semibold text-[#2a5674] hover:bg-white hover:text-[#1e3f56] transition-all cursor-pointer whitespace-nowrap"
+          className="pr-pop-in inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-white/90 backdrop-blur-xl ring-1 ring-slate-900/10 shadow-[0_12px_28px_-8px_rgba(15,23,42,0.22)] text-sm font-semibold text-accent-dark hover:bg-white hover:text-accent-darker transition-all cursor-pointer whitespace-nowrap"
           aria-label="Install Postals Route SG on iPhone or iPad"
         >
           <Download className="w-4 h-4 shrink-0" />
@@ -68,7 +68,7 @@ export function PWAInstallButton() {
 
               <ol className="mt-4 space-y-2.5 text-sm text-slate-700">
                 <li className="flex items-center gap-2.5">
-                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#3f798e]/15 text-[#2a5674] text-xs font-bold shrink-0">
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-accent/15 text-accent-dark text-xs font-bold shrink-0">
                     1
                   </span>
                   <span className="inline-flex items-center gap-1.5 flex-wrap">
@@ -78,7 +78,7 @@ export function PWAInstallButton() {
                   </span>
                 </li>
                 <li className="flex items-center gap-2.5">
-                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-[#3f798e]/15 text-[#2a5674] text-xs font-bold shrink-0">
+                  <span className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-accent/15 text-accent-dark text-xs font-bold shrink-0">
                     2
                   </span>
                   <span>
@@ -90,7 +90,7 @@ export function PWAInstallButton() {
               <button
                 type="button"
                 onClick={() => setShowIOSGuide(false)}
-                className="mt-5 w-full py-2.5 rounded-xl bg-gradient-to-b from-[#3f798e] to-[#2a5674] text-white text-sm font-semibold shadow-sm cursor-pointer"
+                className="mt-5 w-full py-2.5 rounded-xl bg-gradient-to-b from-accent to-accent-dark text-white text-sm font-semibold shadow-sm cursor-pointer"
               >
                 Got it
               </button>

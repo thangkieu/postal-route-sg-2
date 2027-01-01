@@ -5,6 +5,26 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+@theme inline {
+  --color-accent: var(--pr-accent);
+  --color-accent-dark: var(--pr-accent-dark);
+  --color-accent-darker: var(--pr-accent-darker);
+  --color-accent-light: var(--pr-accent-light);
+  --color-accent-soft: var(--pr-accent-soft);
+}
+
+:root {
+  --pr-accent: #3f798e;
+  --pr-accent-dark: #2a5674;
+  --pr-accent-darker: #1e3f56;
+  --pr-accent-light: #5a9baa;
+  --pr-accent-night: #7bbac2;
+  --pr-accent-soft: #eef8f6;
+  --pr-accent-fill: rgba(63, 121, 142, 0.22);
+  --pr-accent-shadow: rgba(42, 86, 116, 0.36);
+  --pr-accent-glow: rgba(42, 86, 116, 0.38);
+}
+
 @layer base {
   html,
   body,
@@ -44,6 +64,47 @@
 .pr-div-icon {
   background: transparent;
   border: none;
+}
+
+@keyframes pr-loc-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.9);
+    opacity: 0.7;
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(2.35);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.35);
+    opacity: 0;
+  }
+}
+
+.pr-loc-dot {
+  position: relative;
+  width: 16px;
+  height: 16px;
+}
+
+.pr-loc-pulse {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: rgba(37, 99, 235, 0.42);
+  animation: pr-loc-pulse 2.1s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.pr-loc-core {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: #2563eb;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.34);
 }
 
 .pr-pin-wrap {

@@ -546,6 +546,7 @@ export default function App() {
         onToggleClusterItem={handleToggleClusterItem}
         onBulkAddClusterItems={handleBulkAddClusterItems}
         onSetClusterStart={handleSetClusterStart}
+        onNotify={showNotice}
       />
 
       <PostalInputControl

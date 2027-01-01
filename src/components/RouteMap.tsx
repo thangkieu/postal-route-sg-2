@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Lasso, Layers, Loader2, Maximize2, X } from 'lucide-react';
+import { Check, Lasso, Layers, Loader2, LocateFixed, Maximize2, X } from 'lucide-react';
 import {
   ClusterItem,
   MAP_STYLE_OPTIONS,
@@ -13,6 +13,14 @@ import {
   fetchNearbyTransitDirect,
   fetchShelteredWalkwaysDirect,
 } from '../lib/directApi';
+import {
+  ACCENT_PALETTES,
+  AccentThemeKey,
+  applyAccentTheme,
+  getAccentPalette,
+  loadSavedAccentKey,
+  saveAccentKey,
+} from '../lib/accentTheme';
 import { getRegionForStop, SgRegionKey } from '../lib/regions';
 
 function pointInPolygon(
@@ -147,6 +155,7 @@ interface RouteMapProps {
   onToggleClusterItem: (item: ClusterItem) => void;
   onBulkAddClusterItems: (items: ClusterItem[]) => void;
   onSetClusterStart: (id: string) => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function RouteMap({
@@ -159,6 +168,7 @@ export function RouteMap({
   activeRegionFilter = null,
   onToggleClusterItem,
   onBulkAddClusterItems,
+  onNotify,
 }: RouteMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -191,6 +201,25 @@ export function RouteMap({
   const [transitStations, setTransitStations] = useState<TransitItem[]>([]);
   const [transitBusStops, setTransitBusStops] = useState<TransitItem[]>([]);
   const [layersOpen, setLayersOpen] = useState(false);
+  const [accentKey, setAccentKey] = useState<AccentThemeKey>(() => loadSavedAccentKey());
+  const accentPalette = useMemo(() => getAccentPalette(accentKey), [accentKey]);
+
+  const [trackingLocation, setTrackingLocation] = useState(false);
+  const [locatingFirstFix, setLocatingFirstFix] = useState(false);
+  const geoWatchIdRef = useRef<number | null>(null);
+  const userLocMarkerRef = useRef<L.Marker | null>(null);
+  const userLocAccuracyRef = useRef<L.Circle | null>(null);
+  const hasCenteredOnUserRef = useRef(false);
+  const warnedOutsideSgRef = useRef(false);
+  const onNotifyRef = useRef(onNotify);
+  useEffect(() => {
+    onNotifyRef.current = onNotify;
+  });
+
+  useEffect(() => {
+    applyAccentTheme(accentKey);
+    saveAccentKey(accentKey);
+  }, [accentKey]);
 
   useEffect(() => {
     try {
@@ -207,6 +236,126 @@ export function RouteMap({
       // Ignore storage quota errors
     }
   }, [mapStyle, showSheltered, showTransit, transitRadius, showMrt, showBus]);
+
+  const stopLocationTracking = useCallback(() => {
+    if (geoWatchIdRef.current !== null && typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.clearWatch(geoWatchIdRef.current);
+      geoWatchIdRef.current = null;
+    }
+    const map = mapRef.current;
+    if (map) {
+      if (userLocMarkerRef.current) {
+        map.removeLayer(userLocMarkerRef.current);
+        userLocMarkerRef.current = null;
+      }
+      if (userLocAccuracyRef.current) {
+        map.removeLayer(userLocAccuracyRef.current);
+        userLocAccuracyRef.current = null;
+      }
+    }
+    hasCenteredOnUserRef.current = false;
+    warnedOutsideSgRef.current = false;
+    setTrackingLocation(false);
+    setLocatingFirstFix(false);
+  }, []);
+
+  const toggleLocationTracking = useCallback(() => {
+    if (trackingLocation) {
+      stopLocationTracking();
+      onNotifyRef.current?.('Live location off');
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      onNotifyRef.current?.('Location is not supported on this device');
+      return;
+    }
+
+    setTrackingLocation(true);
+    setLocatingFirstFix(true);
+    hasCenteredOnUserRef.current = false;
+    warnedOutsideSgRef.current = false;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        const map = mapRef.current;
+        if (!map) return;
+        const { latitude, longitude, accuracy } = pos.coords;
+        const latlng: [number, number] = [latitude, longitude];
+        const safeAccuracy = Number.isFinite(accuracy) ? Math.min(Math.max(accuracy, 8), 500) : 25;
+
+        if (!userLocAccuracyRef.current) {
+          userLocAccuracyRef.current = L.circle(latlng, {
+            radius: safeAccuracy,
+            color: '#2563eb',
+            weight: 1,
+            opacity: 0.35,
+            fillColor: '#3b82f6',
+            fillOpacity: 0.12,
+            interactive: false,
+          }).addTo(map);
+        } else {
+          userLocAccuracyRef.current.setLatLng(latlng);
+          userLocAccuracyRef.current.setRadius(safeAccuracy);
+        }
+
+        if (!userLocMarkerRef.current) {
+          const icon = L.divIcon({
+            className: 'pr-div-icon',
+            html: '<div class="pr-loc-dot"><span class="pr-loc-pulse"></span><span class="pr-loc-core"></span></div>',
+            iconSize: [16, 16],
+            iconAnchor: [8, 8],
+          });
+          userLocMarkerRef.current = L.marker(latlng, {
+            icon,
+            zIndexOffset: 1000,
+            interactive: false,
+          }).addTo(map);
+        } else {
+          userLocMarkerRef.current.setLatLng(latlng);
+        }
+
+        setLocatingFirstFix(false);
+        const inSg =
+          latitude >= SINGAPORE_BOUNDS[0][0] &&
+          latitude <= SINGAPORE_BOUNDS[1][0] &&
+          longitude >= SINGAPORE_BOUNDS[0][1] &&
+          longitude <= SINGAPORE_BOUNDS[1][1];
+
+        if (!hasCenteredOnUserRef.current) {
+          hasCenteredOnUserRef.current = true;
+          if (inSg) {
+            map.setView(latlng, Math.max(map.getZoom(), 15.5), { animate: true });
+          } else if (!warnedOutsideSgRef.current) {
+            warnedOutsideSgRef.current = true;
+            onNotifyRef.current?.('Your location is outside Singapore');
+          }
+        }
+      },
+      (err) => {
+        stopLocationTracking();
+        if (err.code === err.PERMISSION_DENIED) {
+          onNotifyRef.current?.('Location permission denied');
+        } else if (err.code === err.TIMEOUT) {
+          onNotifyRef.current?.('Location request timed out');
+        } else {
+          onNotifyRef.current?.('Could not get your location');
+        }
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 5000,
+        timeout: 15000,
+      }
+    );
+
+    geoWatchIdRef.current = watchId;
+  }, [trackingLocation, stopLocationTracking]);
+
+  useEffect(() => {
+    return () => {
+      stopLocationTracking();
+    };
+  }, [stopLocationTracking]);
   const [lassoMode, setLassoMode] = useState(false);
   const [lassoPoints, setLassoPoints] = useState<Array<{ x: number; y: number }>>([]);
   const isDrawingLassoRef = useRef(false);
@@ -611,7 +760,7 @@ export function RouteMap({
 
     const isDashed = route.source === 'straight_fallback';
     const isNight = mapStyle === 'onemap_night';
-    const coreColor = isNight ? '#7bbac2' : '#2a5674';
+    const coreColor = isNight ? accentPalette.night : accentPalette.dark;
     const haloColor = isNight ? '#0f172a' : '#ffffff';
 
     if (!isDashed) {
@@ -672,7 +821,7 @@ export function RouteMap({
         }).addTo(connectors);
       });
     }
-  }, [route, mapStyle, clusterById]);
+  }, [route, mapStyle, clusterById, accentPalette]);
 
   // Render postal/address pins + any selected cluster items that aren't in plotted stops/overlay
   useEffect(() => {
@@ -708,10 +857,10 @@ export function RouteMap({
           className: 'pr-div-icon',
           html: `<div class="pr-pin-wrap pr-pin-selected" style="width:36px;height:46px;">
             <svg width="36" height="46" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-              <ellipse cx="18" cy="43" rx="9" ry="3" fill="rgba(42,86,116,0.36)"/>
+              <ellipse cx="18" cy="43" rx="9" ry="3" fill="${accentPalette.shadowRgba}"/>
               <ellipse cx="18" cy="43" rx="4.5" ry="1.6" fill="rgba(15,23,42,0.36)"/>
-              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="#2a5674" stroke="#ffffff" stroke-width="2.5"/>
-              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="#5a9baa" fill-opacity="0.55"/>
+              <path d="M18 2C9.716 2 3 8.716 3 17C3 27.6 15.1 39.2 17.15 41.05C17.63 41.48 18.37 41.48 18.85 41.05C20.9 39.2 33 27.6 33 17C33 8.716 26.284 2 18 2Z" fill="${accentPalette.dark}" stroke="#ffffff" stroke-width="2.5"/>
+              <path d="M18 5.2C11.483 5.2 6.2 10.483 6.2 17C6.2 19.6 7.05 22.35 8.5 25C8.5 14 14 8.5 24.5 9.2C22.6 6.75 20.45 5.2 18 5.2Z" fill="${accentPalette.light}" fill-opacity="0.55"/>
               <text x="18" y="18" text-anchor="middle" dominant-baseline="central" fill="#ffffff" font-family="'JetBrains Mono', monospace" font-size="${fontSize}" font-weight="700">${orderIdx + 1}</text>
             </svg>
           </div>`,
@@ -767,7 +916,7 @@ export function RouteMap({
         renderPostalMarker(c, c.subtitle || c.label);
       }
     }
-  }, [stops, clusterItems, clusterOrderIndexById, activeRegionFilter]);
+  }, [stops, clusterItems, clusterOrderIndexById, activeRegionFilter, accentPalette]);
 
   // Render MRT/LRT and Bus stop markers (overlay OR pinned because they are in cluster)
   useEffect(() => {
@@ -802,9 +951,9 @@ export function RouteMap({
       const orderIdx = clusterOrderIndexById[bus.clusterId];
       const isSelected = orderIdx !== undefined;
 
-      const bg = isSelected ? '#3f798e' : isNight ? '#38bdf8' : '#0284c7';
+      const bg = isSelected ? accentPalette.dark : isNight ? '#38bdf8' : '#0284c7';
       const fg = isSelected ? '#ffffff' : isNight ? '#0c4a6e' : '#ffffff';
-      const ring = isSelected ? 'box-shadow:0 0 0 2px #3f798e, 0 2px 6px rgba(15,23,42,0.34);' : 'box-shadow:0 1px 4px rgba(15,23,42,0.28);';
+      const ring = isSelected ? `box-shadow:0 0 0 2px ${accentPalette.dark}, 0 2px 6px rgba(15,23,42,0.34);` : 'box-shadow:0 1px 4px rgba(15,23,42,0.28);';
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
@@ -887,7 +1036,7 @@ export function RouteMap({
           <button type="button" data-bus-toggle="1" style="flex:1;height:32px;padding:0 10px;border-radius:9px;border:none;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;${
             isSelected
               ? 'background:#fee2e2;color:#b91c1c;'
-              : 'background:#3f798e;color:#ffffff;'
+              : `background:${accentPalette.dark};color:#ffffff;`
           }">${isSelected ? `Remove (#${orderIdx + 1})` : '+ Add stop'}</button>
         </div>
       `;
@@ -934,12 +1083,12 @@ export function RouteMap({
       const primaryFg = getContrastTextColor(primaryColour);
 
       const badgeHtml = isSelected
-        ? `<span style="margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:9999px;background:#3f798e;color:#ffffff;font-size:9px;font-weight:700;">${orderIdx + 1}</span>`
+        ? `<span style="margin-left:4px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:9999px;background:${accentPalette.dark};color:#ffffff;font-size:9px;font-weight:700;">${orderIdx + 1}</span>`
         : '';
 
       const icon = L.divIcon({
         className: 'pr-div-icon',
-        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? '#3f798e' : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
+        html: `<div style="display:inline-flex;align-items:center;justify-content:center;padding:2px 6px;border-radius:9999px;background:${primaryColour};color:${primaryFg};border:2px solid ${isSelected ? accentPalette.dark : '#ffffff'};font-family:'JetBrains Mono',monospace;font-size:10px;font-weight:700;line-height:1.2;white-space:nowrap;box-shadow:0 2px 6px rgba(15,23,42,0.34);transform:translate(-50%,-50%);cursor:pointer;">${escapeHtml(primaryCode)}${badgeHtml}</div>`,
         iconSize: [0, 0],
         iconAnchor: [0, 0],
         popupAnchor: [0, -14],
@@ -1036,6 +1185,7 @@ export function RouteMap({
     clusterOrderIndexById,
     mapStyle,
     clusterById,
+    accentPalette,
   ]);
 
   // Smooth pan on focus request
@@ -1174,7 +1324,7 @@ export function RouteMap({
               <>
                 <path
                   d={lassoPathD}
-                  fill="rgba(63, 121, 142, 0.22)"
+                  fill={accentPalette.fillRgba}
                   stroke="rgba(255, 255, 255, 0.85)"
                   strokeWidth={5.5}
                   strokeLinejoin="round"
@@ -1183,7 +1333,7 @@ export function RouteMap({
                 <path
                   d={lassoPathD}
                   fill="none"
-                  stroke="#2a5674"
+                  stroke={accentPalette.dark}
                   strokeWidth={3}
                   strokeDasharray="7 5"
                   strokeLinejoin="round"
@@ -1228,9 +1378,29 @@ export function RouteMap({
             )}
             {(showTransit || showSheltered) && (
               <span
-                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#3f798e] ring-1 ring-white"
+                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-accent ring-1 ring-white"
                 aria-hidden="true"
               />
+            )}
+          </button>
+
+          <span className="w-full h-px bg-slate-900/8 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={toggleLocationTracking}
+            aria-pressed={trackingLocation}
+            title={trackingLocation ? 'Turn off live location' : 'Show my live location'}
+            aria-label={trackingLocation ? 'Turn off live location' : 'Show my live location'}
+            className={`inline-flex items-center justify-center w-[34px] h-[34px] transition-colors cursor-pointer ${
+              trackingLocation
+                ? 'bg-blue-600 text-white'
+                : 'text-slate-700 hover:text-blue-600 hover:bg-blue-50'
+            }`}
+          >
+            {locatingFirstFix ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <LocateFixed className="w-4 h-4" />
             )}
           </button>
 
@@ -1263,8 +1433,8 @@ export function RouteMap({
               aria-label={lassoMode ? 'Cancel lasso select' : 'Draw lasso to select stops'}
               className={`inline-flex items-center justify-center w-[38px] h-[38px] rounded-[14px] backdrop-blur-xl shadow-[0_10px_28px_-8px_rgba(15,23,42,0.28)] transition-all cursor-pointer ${
                 lassoMode
-                  ? 'bg-[#3f798e] text-white ring-2 ring-white'
-                  : 'bg-white text-[#2a5674] ring-2 ring-[#3f798e]/55 hover:bg-[#eef8f6]'
+                  ? 'bg-accent text-white ring-2 ring-white'
+                  : 'bg-white text-accent-dark ring-2 ring-accent/55 hover:bg-accent-soft'
               }`}
             >
               <Lasso className="w-4.5 h-4.5 stroke-[2.25]" />
@@ -1317,6 +1487,36 @@ export function RouteMap({
               </div>
             </div>
 
+            <div className="mt-3.5">
+              <div className="flex items-center justify-between mb-1.5">
+                <p className="text-xs font-medium text-slate-500">Accent Color</p>
+                <span className="text-[11px] font-medium text-slate-600">
+                  {accentPalette.label}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-1.5">
+                {ACCENT_PALETTES.map((palette) => {
+                  const active = palette.key === accentKey;
+                  return (
+                    <button
+                      key={palette.key}
+                      type="button"
+                      onClick={() => setAccentKey(palette.key)}
+                      aria-label={`${palette.label} accent color`}
+                      aria-pressed={active}
+                      title={palette.label}
+                      className={`inline-flex items-center justify-center w-9 h-9 rounded-full transition-transform cursor-pointer ${
+                        active ? 'scale-105 ring-2 ring-offset-2 ring-slate-900' : 'hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: palette.swatch }}
+                    >
+                      {active && <Check className="w-4 h-4 text-white stroke-[3]" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="mt-4 pt-3.5 border-t border-slate-900/6 space-y-3">
               {/* Transit Switch */}
               <div>
@@ -1332,7 +1532,7 @@ export function RouteMap({
                   </span>
                   <span
                     className={`relative inline-flex h-5 w-9 items-center rounded-full transition-colors ${
-                      showTransit ? 'bg-[#3f798e]' : 'bg-slate-200'
+                      showTransit ? 'bg-accent' : 'bg-slate-200'
                     }`}
                   >
                     <span
