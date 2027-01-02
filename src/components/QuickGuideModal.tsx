@@ -13,8 +13,8 @@ const GUIDE_STEPS = [
   },
   {
     icon: Route,
-    title: 'Tap pins to group a route',
-    body: 'Simply tap any dark pin on the map to add it to your route—tap again to remove. Numbered pins calculate the shortest order across Drive, Moto, Cycle, or Walk.',
+    title: 'Tap pins, then Optimise',
+    body: 'Tap any pin on the map to add or remove it instantly. When ready, tap Optimise in the bottom tray to calculate the shortest order across Drive, Moto, Cycle, or Walk.',
   },
   {
     icon: Umbrella,

@@ -152,3 +152,58 @@ export function shouldAutoExtractPaste(raw: string): boolean {
   if (postalMatches.length === 1 && raw.trim() !== postalMatches[0]) return true;
   return false;
 }
+
+const UNIT_HASH_REGEX = /#\s*(\d{1,3}\s*-\s*\d{1,5}[A-Za-z]?)/;
+const UNIT_WORD_REGEX = /\bunit\s*#?\s*(\d{1,3}\s*-\s*\d{1,5}[A-Za-z]?)\b/i;
+const BLK_REGEX = /\b(?:blk|block)\s*\.?\s*(\d{1,4}[A-Za-z]?)\b/i;
+const LEADING_NUM_REGEX = /^\s*(\d{1,4}[A-Za-z]?)(?=\s*(?:,|\/|\s+[A-Za-z]))/;
+
+/**
+ * Extracts a short unit or block/building label to display above a map pin
+ * (e.g. "#05-123" if a floor-unit is present, or "113" / "287B" for HDB blocks/buildings).
+ */
+export function extractPinUnitLabel(params: {
+  label?: string;
+  query?: string;
+  address?: string;
+}): string | null {
+  const candidates = [params.query, params.label, params.address].filter(
+    (s): s is string => typeof s === 'string' && s.trim().length > 0
+  );
+
+  // 1. Explicit floor-unit number (#05-123 or unit 05-123)
+  for (const text of candidates) {
+    const hashMatch = text.match(UNIT_HASH_REGEX);
+    if (hashMatch) {
+      return `#${hashMatch[1].replace(/\s+/g, '').toUpperCase()}`;
+    }
+    const wordMatch = text.match(UNIT_WORD_REGEX);
+    if (wordMatch) {
+      return `#${wordMatch[1].replace(/\s+/g, '').toUpperCase()}`;
+    }
+  }
+
+  // 2. Explicit block prefix (Blk 287B / Block 113)
+  for (const text of candidates) {
+    const blkMatch = text.match(BLK_REGEX);
+    if (blkMatch) {
+      return blkMatch[1].toUpperCase();
+    }
+  }
+
+  // 3. Leading house/block number from address, query, or non-postal label
+  const leadingCandidates = [params.address, params.query, params.label].filter(
+    (s): s is string =>
+      typeof s === 'string' &&
+      s.trim().length > 0 &&
+      !/^\d{6}$/.test(s.trim())
+  );
+  for (const text of leadingCandidates) {
+    const m = text.match(LEADING_NUM_REGEX);
+    if (m) {
+      return m[1].toUpperCase();
+    }
+  }
+
+  return null;
+}

@@ -16,6 +16,12 @@ export interface DirectGeocodeResult {
   error?: string;
 }
 
+export interface PostalBlockInfo {
+  blockNumber?: string;
+  street?: string;
+  buildingName?: string;
+}
+
 export interface DirectRouteResult {
   available: boolean;
   source?: 'osrm_trip' | 'osrm_route';
@@ -82,6 +88,163 @@ const transitCache = new Map<
   string,
   { expiresAt: number; stations: DirectTransitItem[]; busStops: DirectTransitItem[] }
 >();
+
+const BLOCK_CACHE_KEY = 'postalroute_sg_block_cache_v1';
+const CLEAN_BLOCK_NUM_REGEX = /^\d{1,4}[A-Za-z]?$/;
+let blockMemoryCache: Record<string, PostalBlockInfo> | null = null;
+
+function ensureBlockCache(): Record<string, PostalBlockInfo> {
+  if (blockMemoryCache) return blockMemoryCache;
+  try {
+    const raw = localStorage.getItem(BLOCK_CACHE_KEY);
+    const parsed = raw ? (JSON.parse(raw) as Record<string, PostalBlockInfo>) : {};
+    blockMemoryCache = parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    blockMemoryCache = {};
+  }
+  return blockMemoryCache;
+}
+
+function saveBlockCache(cache: Record<string, PostalBlockInfo>): void {
+  try {
+    const keys = Object.keys(cache);
+    if (keys.length > 600) {
+      const trimmed: Record<string, PostalBlockInfo> = {};
+      for (const k of keys.slice(keys.length - 500)) {
+        trimmed[k] = cache[k];
+      }
+      blockMemoryCache = trimmed;
+      localStorage.setItem(BLOCK_CACHE_KEY, JSON.stringify(trimmed));
+      return;
+    }
+    localStorage.setItem(BLOCK_CACHE_KEY, JSON.stringify(cache));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+export function getCachedPostalBlockDetails(): Record<string, PostalBlockInfo> {
+  return { ...ensureBlockCache() };
+}
+
+function formatBlockAddress(postalCode: string, info: PostalBlockInfo): string | null {
+  const parts: string[] = [];
+  if (info.buildingName && (!info.blockNumber || !info.buildingName.includes(info.blockNumber))) {
+    if (info.blockNumber) {
+      parts.push(info.street ? `${info.blockNumber} ${info.street}` : info.blockNumber);
+      parts.push(info.buildingName);
+    } else {
+      parts.push(info.buildingName);
+      if (info.street) parts.push(info.street);
+    }
+  } else if (info.blockNumber && info.street) {
+    parts.push(`${info.blockNumber} ${info.street}`);
+  } else if (info.street) {
+    parts.push(info.street);
+  } else if (info.blockNumber) {
+    parts.push(`Blk ${info.blockNumber}`);
+  }
+  if (parts.length === 0) return null;
+  return `${parts.join(', ')}, Singapore ${postalCode}`;
+}
+
+/**
+ * Resolves a single coordinate's building/block number and street name via Nominatim reverse geocoding.
+ * Works reliably across both *.run.app and custom domains with CORS access-control-allow-origin: *.
+ */
+async function reverseLookupBlockInfo(
+  lat: number,
+  lng: number
+): Promise<PostalBlockInfo | null> {
+  try {
+    const resp = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?lat=${encodeURIComponent(
+        lat.toFixed(7)
+      )}&lon=${encodeURIComponent(lng.toFixed(7))}&zoom=18&addressdetails=1&format=json`,
+      { headers: { Accept: 'application/json' } }
+    );
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      display_name?: string;
+      name?: string;
+      address?: {
+        house_number?: string;
+        road?: string;
+        building?: string;
+        amenity?: string;
+        tourism?: string;
+      };
+    };
+    const addr = data.address;
+    if (!addr) return null;
+    const rawHouse = addr.house_number?.trim();
+    const blockNumber =
+      rawHouse && CLEAN_BLOCK_NUM_REGEX.test(rawHouse)
+        ? rawHouse.toUpperCase()
+        : undefined;
+    const street = addr.road?.trim() || undefined;
+    const buildingName =
+      addr.building?.trim() ||
+      addr.tourism?.trim() ||
+      data.name?.trim() ||
+      undefined;
+    if (!blockNumber && !street && !buildingName) return null;
+    return { blockNumber, street, buildingName };
+  } catch {
+    return null;
+  }
+}
+
+export interface PostalLookupTarget {
+  postalCode: string;
+  lat: number;
+  lng: number;
+}
+
+/**
+ * Fetches block/building numbers and street names for Singapore 6-digit postal codes
+ * using Nominatim reverse geocoding, cached permanently in localStorage.
+ * Calls onProgress as each stop resolves so pin badges appear right away.
+ */
+export async function fetchPostalBlockDetailsDirect(
+  targets: PostalLookupTarget[],
+  onProgress?: (partial: Record<string, PostalBlockInfo>) => void,
+  isCancelled?: () => boolean
+): Promise<Record<string, PostalBlockInfo>> {
+  const cache = ensureBlockCache();
+  const out: Record<string, PostalBlockInfo> = {};
+  const missing: PostalLookupTarget[] = [];
+  const seen = new Set<string>();
+
+  for (const t of targets) {
+    const code = t.postalCode.trim();
+    if (!POSTAL_REGEX.test(code) || seen.has(code)) continue;
+    seen.add(code);
+    if (cache[code]) {
+      out[code] = cache[code];
+    } else if (Number.isFinite(t.lat) && Number.isFinite(t.lng)) {
+      missing.push({ postalCode: code, lat: t.lat, lng: t.lng });
+    }
+  }
+
+  for (let i = 0; i < missing.length; i++) {
+    if (isCancelled?.()) break;
+    const item = missing[i];
+    const info = await reverseLookupBlockInfo(item.lat, item.lng);
+    if (isCancelled?.()) break;
+    if (info) {
+      cache[item.postalCode] = info;
+      out[item.postalCode] = info;
+      saveBlockCache(cache);
+      onProgress?.({ [item.postalCode]: info });
+    }
+    if (i < missing.length - 1) {
+      await sleep(280);
+    }
+  }
+
+  return out;
+}
 
 function isWithinSingapore(lat: number, lng: number): boolean {
   return lat >= 1.13 && lat <= 1.49 && lng >= 103.58 && lng <= 104.12;
@@ -233,7 +396,7 @@ async function geocodeOneWithNominatim(input: string): Promise<DirectGeocodeResu
         lat?: string;
         lon?: string;
         display_name?: string;
-        address?: { postcode?: string };
+        address?: { postcode?: string; house_number?: string };
       }>;
       const best = list?.[0];
       if (best?.lat && best?.lon) {
@@ -244,13 +407,22 @@ async function geocodeOneWithNominatim(input: string): Promise<DirectGeocodeResu
             best.address?.postcode && POSTAL_REGEX.test(best.address.postcode)
               ? best.address.postcode
               : postalCodes[0] || '';
+          const houseNum = best.address?.house_number?.trim();
+          const rawDisplay = (best.display_name ?? input).trim();
+          const formattedAddress =
+            houseNum &&
+            !new RegExp(`(^|\\b)${houseNum.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\b|,)`).test(
+              rawDisplay
+            )
+              ? `${houseNum}, ${rawDisplay}`
+              : rawDisplay;
           return {
             query: input,
             postalCode: extractedPostal,
             found: true,
             lat,
             lng,
-            formattedAddress: best.display_name ?? input,
+            formattedAddress,
             source: 'nominatim',
           };
         }
@@ -306,6 +478,35 @@ export async function geocodeDirect(queries: string[]): Promise<DirectGeocodeRes
       await sleep(220);
     }
   }
+
+  // Enrich 6-digit Singapore postal codes that still lack a block/street address
+  const targetsToEnrich: PostalLookupTarget[] = [];
+  for (const r of results) {
+    if (
+      r.found &&
+      POSTAL_REGEX.test(r.postalCode) &&
+      typeof r.lat === 'number' &&
+      typeof r.lng === 'number'
+    ) {
+      targetsToEnrich.push({ postalCode: r.postalCode, lat: r.lat, lng: r.lng });
+    }
+  }
+
+  if (targetsToEnrich.length > 0) {
+    const detailsMap = await fetchPostalBlockDetailsDirect(targetsToEnrich);
+    for (let i = 0; i < results.length; i++) {
+      const r = results[i];
+      if (!r.found || !POSTAL_REGEX.test(r.postalCode)) continue;
+      const info = detailsMap[r.postalCode];
+      if (!info) continue;
+      const enrichedAddr = formatBlockAddress(r.postalCode, info);
+      if (enrichedAddr) {
+        results[i] = { ...r, formattedAddress: enrichedAddr };
+        geocodeCache.set(r.query.toLowerCase(), results[i]);
+      }
+    }
+  }
+
   return results;
 }
 

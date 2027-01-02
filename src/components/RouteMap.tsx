@@ -13,7 +13,10 @@ import {
 } from '../types';
 import {
   fetchNearbyTransitDirect,
+  fetchPostalBlockDetailsDirect,
   fetchShelteredWalkwaysDirect,
+  getCachedPostalBlockDetails,
+  PostalBlockInfo,
 } from '../lib/directApi';
 import {
   ACCENT_PALETTES,
@@ -24,6 +27,7 @@ import {
   saveAccentKey,
 } from '../lib/accentTheme';
 import { getRegionForStop, SgRegionKey } from '../lib/regions';
+import { extractPinUnitLabel } from '../lib/extractLocations';
 
 function pointInPolygon(
   point: { x: number; y: number },
@@ -231,10 +235,58 @@ export function RouteMap({
   const [layersOpen, setLayersOpen] = useState(false);
   const [accentKey, setAccentKey] = useState<AccentThemeKey>(() => loadSavedAccentKey());
   const accentPalette = useMemo(() => getAccentPalette(accentKey), [accentKey]);
+  const [blockDetailsByPostal, setBlockDetailsByPostal] = useState<
+    Record<string, PostalBlockInfo>
+  >(() => getCachedPostalBlockDetails());
+
+  const postalLookupTargets = useMemo(() => {
+    const byCode = new Map<string, { postalCode: string; lat: number; lng: number }>();
+    for (const s of stops) {
+      if (/^\d{6}$/.test(s.postalCode) && !byCode.has(s.postalCode)) {
+        byCode.set(s.postalCode, { postalCode: s.postalCode, lat: s.lat, lng: s.lng });
+      }
+    }
+    for (const c of clusterItems) {
+      if (c.kind === 'postal' && /^\d{6}$/.test(c.label) && !byCode.has(c.label)) {
+        byCode.set(c.label, { postalCode: c.label, lat: c.lat, lng: c.lng });
+      }
+    }
+    return Array.from(byCode.values());
+  }, [stops, clusterItems]);
+
+  const postalCodesKey = postalLookupTargets
+    .map((t) => t.postalCode)
+    .sort()
+    .join(',');
+
+  useEffect(() => {
+    if (!postalCodesKey) return;
+    const missing = postalLookupTargets.filter((t) => !blockDetailsByPostal[t.postalCode]);
+    if (missing.length === 0) return;
+
+    let cancelled = false;
+    void fetchPostalBlockDetailsDirect(
+      missing,
+      (partial) => {
+        if (cancelled) return;
+        setBlockDetailsByPostal((prev) => ({ ...prev, ...partial }));
+      },
+      () => cancelled
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Only re-fetch when the visible set of postal codes changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [postalCodesKey]);
 
   const [trackingLocation, setTrackingLocation] = useState(false);
   const [locatingFirstFix, setLocatingFirstFix] = useState(false);
   const geoWatchIdRef = useRef<number | null>(null);
+  const orientationCleanupRef = useRef<(() => void) | null>(null);
+  const lastRawHeadingRef = useRef<number | null>(null);
+  const lastUnwrappedHeadingRef = useRef<number | null>(null);
+  const hasCompassHeadingRef = useRef(false);
   const userLocMarkerRef = useRef<L.Marker | null>(null);
   const userLocAccuracyRef = useRef<L.Circle | null>(null);
   const hasCenteredOnUserRef = useRef(false);
@@ -243,6 +295,81 @@ export function RouteMap({
   useEffect(() => {
     onNotifyRef.current = onNotify;
   });
+
+  const applyHeadingToMarker = useCallback((rawHeading: number) => {
+    if (!Number.isFinite(rawHeading)) return;
+    const normalized = ((rawHeading % 360) + 360) % 360;
+    lastRawHeadingRef.current = normalized;
+
+    let nextUnwrapped = normalized;
+    if (lastUnwrappedHeadingRef.current !== null) {
+      const prevNorm = ((lastUnwrappedHeadingRef.current % 360) + 360) % 360;
+      const delta = ((normalized - prevNorm + 540) % 360) - 180;
+      nextUnwrapped = lastUnwrappedHeadingRef.current + delta;
+    }
+    lastUnwrappedHeadingRef.current = nextUnwrapped;
+
+    const markerEl = userLocMarkerRef.current?.getElement();
+    const headingEl = markerEl?.querySelector<HTMLElement>('.pr-loc-heading');
+    if (headingEl) {
+      headingEl.style.opacity = '1';
+      headingEl.style.transform = `translate(-50%, -50%) rotate(${nextUnwrapped.toFixed(1)}deg)`;
+    }
+  }, []);
+
+  const startOrientationListeners = useCallback(() => {
+    if (typeof window === 'undefined' || orientationCleanupRef.current) return;
+
+    const getScreenAngle = (): number => {
+      const screenAngle = window.screen?.orientation?.angle;
+      if (typeof screenAngle === 'number' && Number.isFinite(screenAngle)) {
+        return screenAngle;
+      }
+      const legacy = (window as Window & { orientation?: number }).orientation;
+      return typeof legacy === 'number' && Number.isFinite(legacy) ? legacy : 0;
+    };
+
+    const handleOrientation = (event: DeviceOrientationEvent, fromAbsoluteEvent: boolean) => {
+      const iosHeading = (
+        event as DeviceOrientationEvent & { webkitCompassHeading?: number }
+      ).webkitCompassHeading;
+      if (typeof iosHeading === 'number' && Number.isFinite(iosHeading)) {
+        hasCompassHeadingRef.current = true;
+        applyHeadingToMarker(iosHeading);
+        return;
+      }
+
+      if (typeof event.alpha !== 'number' || !Number.isFinite(event.alpha)) {
+        return;
+      }
+
+      const isAbsolute = fromAbsoluteEvent || event.absolute === true;
+      if (isAbsolute) {
+        hasCompassHeadingRef.current = true;
+        const heading = (360 - event.alpha + getScreenAngle()) % 360;
+        applyHeadingToMarker(heading);
+      } else if (!hasCompassHeadingRef.current) {
+        const heading = (360 - event.alpha + getScreenAngle()) % 360;
+        applyHeadingToMarker(heading);
+      }
+    };
+
+    const onAbsolute = (e: Event) => handleOrientation(e as DeviceOrientationEvent, true);
+    const onRelative = (e: Event) => handleOrientation(e as DeviceOrientationEvent, false);
+
+    const hasAbsoluteEvent = 'ondeviceorientationabsolute' in window;
+    if (hasAbsoluteEvent) {
+      window.addEventListener('deviceorientationabsolute', onAbsolute, true);
+    }
+    window.addEventListener('deviceorientation', onRelative, true);
+
+    orientationCleanupRef.current = () => {
+      if (hasAbsoluteEvent) {
+        window.removeEventListener('deviceorientationabsolute', onAbsolute, true);
+      }
+      window.removeEventListener('deviceorientation', onRelative, true);
+    };
+  }, [applyHeadingToMarker]);
 
   useEffect(() => {
     applyAccentTheme(accentKey);
@@ -270,6 +397,10 @@ export function RouteMap({
       navigator.geolocation.clearWatch(geoWatchIdRef.current);
       geoWatchIdRef.current = null;
     }
+    if (orientationCleanupRef.current) {
+      orientationCleanupRef.current();
+      orientationCleanupRef.current = null;
+    }
     const map = mapRef.current;
     if (map) {
       if (userLocMarkerRef.current) {
@@ -283,6 +414,9 @@ export function RouteMap({
     }
     hasCenteredOnUserRef.current = false;
     warnedOutsideSgRef.current = false;
+    hasCompassHeadingRef.current = false;
+    lastRawHeadingRef.current = null;
+    lastUnwrappedHeadingRef.current = null;
     setTrackingLocation(false);
     setLocatingFirstFix(false);
   }, []);
@@ -298,6 +432,29 @@ export function RouteMap({
       return;
     }
 
+    // Request iOS 13+ compass permission synchronously inside the tap gesture
+    type DeviceOrientationWithPermission = typeof DeviceOrientationEvent & {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    const doe =
+      typeof DeviceOrientationEvent !== 'undefined'
+        ? (DeviceOrientationEvent as DeviceOrientationWithPermission)
+        : null;
+    if (doe && typeof doe.requestPermission === 'function') {
+      void doe
+        .requestPermission()
+        .then((state) => {
+          if (state === 'granted') {
+            startOrientationListeners();
+          }
+        })
+        .catch(() => {
+          // GPS movement heading fallback still works if compass permission is declined
+        });
+    } else {
+      startOrientationListeners();
+    }
+
     setTrackingLocation(true);
     setLocatingFirstFix(true);
     hasCenteredOnUserRef.current = false;
@@ -307,7 +464,7 @@ export function RouteMap({
       (pos) => {
         const map = mapRef.current;
         if (!map) return;
-        const { latitude, longitude, accuracy } = pos.coords;
+        const { latitude, longitude, accuracy, heading, speed } = pos.coords;
         const latlng: [number, number] = [latitude, longitude];
         const safeAccuracy = Number.isFinite(accuracy) ? Math.min(Math.max(accuracy, 8), 500) : 25;
 
@@ -329,7 +486,23 @@ export function RouteMap({
         if (!userLocMarkerRef.current) {
           const icon = L.divIcon({
             className: 'pr-div-icon',
-            html: '<div class="pr-loc-dot"><span class="pr-loc-pulse"></span><span class="pr-loc-core"></span></div>',
+            html: `<div class="pr-loc-dot">
+              <span class="pr-loc-heading">
+                <svg width="72" height="72" viewBox="0 0 72 72" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+                  <defs>
+                    <radialGradient id="pr-loc-heading-grad" cx="36" cy="36" r="34" gradientUnits="userSpaceOnUse">
+                      <stop offset="0%" stop-color="#2563eb" stop-opacity="0.5"/>
+                      <stop offset="55%" stop-color="#3b82f6" stop-opacity="0.22"/>
+                      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+                    </radialGradient>
+                  </defs>
+                  <path d="M36 36 L14 8 A35 35 0 0 1 58 8 Z" fill="url(#pr-loc-heading-grad)"/>
+                  <path d="M36 16 L41 25 L36 22.5 L31 25 Z" fill="#2563eb" stroke="#ffffff" stroke-width="1.2" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <span class="pr-loc-pulse"></span>
+              <span class="pr-loc-core"></span>
+            </div>`,
             iconSize: [16, 16],
             iconAnchor: [8, 8],
           });
@@ -338,8 +511,23 @@ export function RouteMap({
             zIndexOffset: 1000,
             interactive: false,
           }).addTo(map);
+          if (lastRawHeadingRef.current !== null) {
+            applyHeadingToMarker(lastRawHeadingRef.current);
+          }
         } else {
           userLocMarkerRef.current.setLatLng(latlng);
+        }
+
+        // Fall back to GPS travel heading when moving if no compass event has fired
+        if (
+          !hasCompassHeadingRef.current &&
+          typeof heading === 'number' &&
+          Number.isFinite(heading) &&
+          heading >= 0 &&
+          typeof speed === 'number' &&
+          speed > 0.8
+        ) {
+          applyHeadingToMarker(heading);
         }
 
         setLocatingFirstFix(false);
@@ -377,7 +565,7 @@ export function RouteMap({
     );
 
     geoWatchIdRef.current = watchId;
-  }, [trackingLocation, stopLocationTracking]);
+  }, [trackingLocation, stopLocationTracking, startOrientationListeners, applyHeadingToMarker]);
 
   useEffect(() => {
     return () => {
@@ -941,7 +1129,8 @@ export function RouteMap({
 
     const renderPostalMarker = (
       clusterItem: ClusterItem,
-      formattedAddress: string
+      formattedAddress: string,
+      rawQuery?: string
     ) => {
       renderedIds.add(clusterItem.id);
       const orderIdx = clusterOrderIndexById[clusterItem.id];
@@ -953,6 +1142,55 @@ export function RouteMap({
       if (!isSelected && activeRegionFilter && region.key !== activeRegionFilter) {
         return;
       }
+
+      const blockInfo = /^\d{6}$/.test(clusterItem.label)
+        ? blockDetailsByPostal[clusterItem.label]
+        : undefined;
+      const extractedLabel = extractPinUnitLabel({
+        label: clusterItem.label,
+        query: rawQuery,
+        address: formattedAddress,
+      });
+      const unitLabel =
+        extractedLabel && extractedLabel.startsWith('#')
+          ? extractedLabel
+          : extractedLabel || blockInfo?.blockNumber || null;
+
+      const resolvedAddress = (() => {
+        if (!blockInfo) return formattedAddress;
+        const hasStreet =
+          !blockInfo.street ||
+          formattedAddress.toLowerCase().includes(blockInfo.street.toLowerCase());
+        const hasBlock =
+          !blockInfo.blockNumber ||
+          new RegExp(`\\b${blockInfo.blockNumber}\\b`, 'i').test(formattedAddress);
+        if (hasStreet && hasBlock) return formattedAddress;
+        const parts: string[] = [];
+        if (blockInfo.blockNumber && blockInfo.street) {
+          parts.push(`${blockInfo.blockNumber} ${blockInfo.street}`);
+        } else if (blockInfo.street) {
+          parts.push(blockInfo.street);
+        } else if (blockInfo.blockNumber) {
+          parts.push(`Blk ${blockInfo.blockNumber}`);
+        }
+        if (
+          blockInfo.buildingName &&
+          (!blockInfo.blockNumber || !blockInfo.buildingName.includes(blockInfo.blockNumber))
+        ) {
+          parts.push(blockInfo.buildingName);
+        }
+        return parts.length > 0
+          ? `${parts.join(', ')}, Singapore ${clusterItem.label}`
+          : formattedAddress;
+      })();
+      const unitBorderColor = isSelected
+        ? isDone
+          ? '#cbd5e1'
+          : accentPalette.dark
+        : region.color;
+      const unitBadgeHtml = unitLabel
+        ? `<span class="pr-pin-unit${isSelected ? ' pr-pin-unit-selected' : ''}${isDone ? ' pr-pin-unit-done' : ''}" style="border-color:${unitBorderColor};">${escapeHtml(unitLabel)}</span>`
+        : '';
 
       let icon: L.DivIcon;
       if (isSelected) {
@@ -966,6 +1204,7 @@ export function RouteMap({
         icon = L.divIcon({
           className: 'pr-div-icon',
           html: `<div class="pr-pin-wrap pr-pin-selected" style="width:36px;height:46px;${isDone ? 'opacity:0.84;' : ''}">
+            ${unitBadgeHtml}
             <svg width="36" height="46" viewBox="0 0 36 46" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
               <ellipse cx="18" cy="43" rx="9" ry="3" fill="${shadowFill}"/>
               <ellipse cx="18" cy="43" rx="4.5" ry="1.6" fill="rgba(15,23,42,0.28)"/>
@@ -976,12 +1215,13 @@ export function RouteMap({
           </div>`,
           iconSize: [36, 46],
           iconAnchor: [18, 43],
-          popupAnchor: [0, -40],
+          popupAnchor: [0, unitLabel ? -56 : -40],
         });
       } else {
         icon = L.divIcon({
           className: 'pr-div-icon',
           html: `<div class="pr-pin-wrap" style="width:30px;height:40px;">
+            ${unitBadgeHtml}
             <svg width="30" height="40" viewBox="0 0 30 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
               <ellipse cx="15" cy="37.2" rx="5" ry="1.8" fill="rgba(15,23,42,0.34)"/>
               <path d="M15 2C8.096 2 2.5 7.596 2.5 14.5C2.5 23.3 12.6 33.4 14.2 34.95C14.65 35.38 15.35 35.38 15.8 34.95C17.4 33.4 27.5 23.3 27.5 14.5C27.5 7.596 21.904 2 15 2Z" fill="${region.color}" stroke="#ffffff" stroke-width="2.5"/>
@@ -991,7 +1231,7 @@ export function RouteMap({
           </div>`,
           iconSize: [30, 40],
           iconAnchor: [15, 37],
-          popupAnchor: [0, -34],
+          popupAnchor: [0, unitLabel ? -50 : -34],
         });
       }
 
@@ -999,15 +1239,21 @@ export function RouteMap({
         icon,
         zIndexOffset: isSelected ? (isDone ? 500 : 900) : 400,
         title: isDeliverSelected
-          ? `${clusterItem.label} — tap for details & mark ${isDone ? 'undone' : 'done'}`
-          : `${clusterItem.label} (${region.label}) — ${formattedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
+          ? `${clusterItem.label}${unitLabel ? ` (${unitLabel})` : ''} — tap for details & mark ${isDone ? 'undone' : 'done'}`
+          : `${clusterItem.label}${unitLabel ? ` (${unitLabel})` : ''} (${region.label}) — ${resolvedAddress} (tap to ${isSelected ? 'remove' : 'add'})`,
       }).addTo(layer);
 
       if (isDeliverSelected) {
+        const displayAddr =
+          unitLabel &&
+          unitLabel.startsWith('#') &&
+          !resolvedAddress.toUpperCase().includes(unitLabel)
+            ? `${unitLabel} · ${resolvedAddress}`
+            : resolvedAddress;
         bindDeliverPopup(marker, {
           item: clusterItem,
           orderIdx,
-          address: formattedAddress,
+          address: displayAddr,
           isDone,
         });
       } else {
@@ -1028,13 +1274,13 @@ export function RouteMap({
         lat: stop.lat,
         lng: stop.lng,
       };
-      renderPostalMarker(item, stop.formattedAddress);
+      renderPostalMarker(item, stop.formattedAddress, stop.query);
     }
 
     // Ensure saved cluster postal items that aren't currently in `stops` still show
     for (const c of clusterItems) {
       if (c.kind === 'postal' && !renderedIds.has(c.id)) {
-        renderPostalMarker(c, c.subtitle || c.label);
+        renderPostalMarker(c, c.subtitle || c.label, c.label);
       }
     }
   }, [
@@ -1045,6 +1291,7 @@ export function RouteMap({
     accentPalette,
     routeMode,
     completedIdSet,
+    blockDetailsByPostal,
     bindDeliverPopup,
   ]);
 

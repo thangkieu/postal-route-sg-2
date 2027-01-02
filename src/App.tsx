@@ -281,15 +281,20 @@ export default function App() {
       setStops(found);
       setUnmatched(missing);
       setActiveRegionFilter(null);
-      // Clear any previous cluster route only if user re-plots from scratch? Keep non-matching out:
+      // Keep existing non-matching stops out and clear any stale route line
       const validIds = new Set(found.map((f) => `postal:${f.id}`));
-      setClusterItems((prev) => {
-        const kept = prev.filter((c) => c.kind !== 'postal' || validIds.has(c.id));
-        if (kept.length !== prev.length) {
-          void calculateClusterPath(kept, travelMode, tripType);
-        }
-        return kept;
-      });
+      const kept = clusterItems.filter((c) => c.kind !== 'postal' || validIds.has(c.id));
+      if (kept.length !== clusterItems.length) {
+        const keptIdSet = new Set(kept.map((c) => c.id));
+        routeReqIdRef.current += 1;
+        setOptimizing(false);
+        setRoute(null);
+        setClusterItems(kept);
+        setOrderedClusterIds((curr) => {
+          const remaining = curr.filter((id) => keptIdSet.has(id));
+          return remaining.length === kept.length ? remaining : kept.map((c) => c.id);
+        });
+      }
 
       const validClusterIds = new Set(
         clusterItems
@@ -334,24 +339,29 @@ export default function App() {
       showNotice('No pins inside selection');
       return;
     }
-    setClusterItems((prev) => {
-      const existingIds = new Set(prev.map((p) => p.id));
-      const newOnes = itemsToAdd.filter((it) => !existingIds.has(it.id));
-      if (newOnes.length === 0) {
-        showNotice(`All ${itemsToAdd.length} pins already in route`);
-        return prev;
-      }
-      const room = Math.max(0, 100 - prev.length);
-      if (room === 0) {
-        showNotice('Route limit is 100 stops');
-        return prev;
-      }
-      const added = newOnes.slice(0, room);
-      const next = [...prev, ...added];
-      showNotice(`Added ${added.length} stop${added.length === 1 ? '' : 's'} to route`);
-      void calculateClusterPath(next, travelMode, tripType);
-      return next;
+    const existingIds = new Set(clusterItems.map((p) => p.id));
+    const newOnes = itemsToAdd.filter((it) => !existingIds.has(it.id));
+    if (newOnes.length === 0) {
+      showNotice(`All ${itemsToAdd.length} pins already in route`);
+      return;
+    }
+    const room = Math.max(0, 100 - clusterItems.length);
+    if (room === 0) {
+      showNotice('Route limit is 100 stops');
+      return;
+    }
+    const added = newOnes.slice(0, room);
+    const next = [...clusterItems, ...added];
+    const addedIds = added.map((a) => a.id);
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
+    setClusterItems(next);
+    setOrderedClusterIds((curr) => {
+      const base = curr.length > 0 ? curr : clusterItems.map((p) => p.id);
+      return [...base, ...addedIds.filter((id) => !base.includes(id))];
     });
+    showNotice(`Added ${added.length} stop${added.length === 1 ? '' : 's'} to route`);
   };
 
   const handleToggleClusterItem = (item: ClusterItem) => {
@@ -363,7 +373,15 @@ export default function App() {
       showNotice('Cluster limit is 100 items');
       return;
     }
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
     setClusterItems(next);
+    setOrderedClusterIds((curr) => {
+      if (exists) return curr.filter((cid) => cid !== item.id);
+      const base = curr.length > 0 ? curr : clusterItems.map((p) => p.id);
+      return base.includes(item.id) ? base : [...base, item.id];
+    });
     if (exists) {
       setCompletedIds((curr) => {
         if (!curr.includes(item.id)) return curr;
@@ -373,15 +391,14 @@ export default function App() {
       });
     }
     showNotice(exists ? `Removed ${item.label}` : `Added ${item.label}`);
-    void calculateClusterPath(next, travelMode, tripType);
   };
 
   const handleRemoveClusterItem = (id: string) => {
-    setClusterItems((prev) => {
-      const next = prev.filter((p) => p.id !== id);
-      void calculateClusterPath(next, travelMode, tripType);
-      return next;
-    });
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
+    setClusterItems((prev) => prev.filter((p) => p.id !== id));
+    setOrderedClusterIds((prev) => prev.filter((cid) => cid !== id));
     setCompletedIds((prev) => {
       if (!prev.includes(id)) return prev;
       const next = prev.filter((cid) => cid !== id);
@@ -425,14 +442,36 @@ export default function App() {
   );
 
   const handleSetClusterStart = (id: string) => {
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
     setClusterItems((prev) => {
       const idx = prev.findIndex((p) => p.id === id);
       if (idx <= 0) return prev;
-      const next = [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)];
-      void calculateClusterPath(next, travelMode, tripType);
-      return next;
+      return [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)];
+    });
+    setOrderedClusterIds((prev) => {
+      const idx = prev.indexOf(id);
+      if (idx <= 0) return prev;
+      return [prev[idx], ...prev.slice(0, idx), ...prev.slice(idx + 1)];
     });
   };
+
+  const handleOptimizeRoute = useCallback(() => {
+    if (clusterItems.length < 2) {
+      showNotice('Select at least 2 stops to optimise');
+      return;
+    }
+    const byId: Record<string, ClusterItem> = {};
+    for (const it of clusterItems) byId[it.id] = it;
+    const ordered = (
+      orderedClusterIds.length === clusterItems.length
+        ? orderedClusterIds.map((id) => byId[id]).filter((i): i is ClusterItem => Boolean(i))
+        : clusterItems
+    );
+    const itemsToOptimize = ordered.length === clusterItems.length ? ordered : clusterItems;
+    void calculateClusterPath(itemsToOptimize, travelMode, tripType);
+  }, [calculateClusterPath, clusterItems, orderedClusterIds, showNotice, travelMode, tripType]);
 
   const handleClearCluster = () => {
     routeReqIdRef.current += 1;
@@ -447,16 +486,16 @@ export default function App() {
 
   const handleChangeTravelMode = (nextMode: TravelModeKey) => {
     setTravelMode(nextMode);
-    if (clusterItems.length >= 2) {
-      void calculateClusterPath(clusterItems, nextMode, tripType);
-    }
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
   };
 
   const handleChangeTripType = (nextTrip: RouteTripType) => {
     setTripType(nextTrip);
-    if (clusterItems.length >= 2) {
-      void calculateClusterPath(clusterItems, travelMode, nextTrip);
-    }
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
   };
 
   const handleSaveCluster = (name: string) => {
@@ -489,9 +528,13 @@ export default function App() {
   };
 
   const handleLoadSavedCluster = (cluster: SavedCluster) => {
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
     setTravelMode(cluster.travelMode);
     setTripType(cluster.tripType);
     setClusterItems(cluster.items);
+    setOrderedClusterIds(cluster.items.map((i) => i.id));
     const validIds = new Set(cluster.items.map((i) => i.id));
     setCompletedIds((cluster.completedIds ?? []).filter((id) => validIds.has(id)));
     setActiveSavedRouteId(cluster.id);
@@ -514,7 +557,6 @@ export default function App() {
           }))
       );
     }
-    void calculateClusterPath(cluster.items, cluster.travelMode, cluster.tripType);
     setFitRequestSeq((s) => s + 1);
     showNotice(`Opened "${cluster.name}" · Deliver mode`);
   };
@@ -603,9 +645,13 @@ export default function App() {
     }
 
     setGuideOpen(false);
+    routeReqIdRef.current += 1;
+    setOptimizing(false);
+    setRoute(null);
     setTravelMode(shared.travelMode);
     setTripType(shared.tripType);
     setClusterItems(shared.items);
+    setOrderedClusterIds(shared.items.map((i) => i.id));
     const postalItems = shared.items.filter((i) => i.kind === 'postal');
     if (postalItems.length > 0) {
       setEntries(postalItems.map((i) => i.label));
@@ -622,7 +668,6 @@ export default function App() {
     }
     setFitRequestSeq((s) => s + 1);
     showNotice(`Loaded shared route "${shared.name}"`);
-    void calculateClusterPath(shared.items, shared.travelMode, shared.tripType);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -700,6 +745,7 @@ export default function App() {
         onChangeTravelMode={handleChangeTravelMode}
         onChangeTripType={handleChangeTripType}
         onChangeRouteMode={handleChangeRouteMode}
+        onOptimizeRoute={handleOptimizeRoute}
         onToggleCompleted={handleToggleCompleted}
         onResetCompleted={handleResetCompleted}
         onSetStart={handleSetClusterStart}
